@@ -267,6 +267,12 @@
   }
   .modal-opt b{ font-size:13.5px; font-weight:800; letter-spacing:-.02em; }
   .modal-opt small{ font-size:11px; font-weight:600; color:var(--ink-3); white-space:nowrap; }
+  .ratio-chips{ display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  .ratio-chip{
+    border:1px solid var(--line); background:var(--surface-2); color:var(--ink-2);
+    border-radius:999px; padding:4px 10px; font-size:11px; font-weight:700;
+  }
+  .ratio-chip.on{ border-color:var(--brand); background:var(--brand-soft); color:var(--brand); }
   .modal-opt.primary{ border-color:var(--brand-line); background:var(--brand-soft); }
   .modal-opt.primary small{ color:var(--brand); }
   .modal-opt:active{ background:var(--surface-2); }
@@ -591,6 +597,10 @@
             <span class="unit">%</span>
           </div>
           <div class="help" id="h-ratio"></div>
+          <div class="ratio-chips" id="ratioChips" hidden>
+            <button type="button" class="ratio-chip" id="btnRatio100">100% 맞추기</button>
+            <button type="button" class="ratio-chip" id="btnRatioOrig">원본</button>
+          </div>
         </div>
       </div>
 
@@ -668,7 +678,7 @@
         <div class="tile">
           <div class="tile-label" id="cPremiumLabel">예상 프리미엄 (P)</div>
           <div class="tile-value" id="cPremium">—</div>
-          <div class="tile-note" id="cPremiumNote">매매가 − 감정평가액</div>
+          <div class="tile-note" id="cPremiumNote">매매가 − 권리가액</div>
         </div>
         <div class="tile">
           <div class="tile-label">준공까지 총 매수원가</div>
@@ -735,6 +745,18 @@
       <button type="button" class="modal-opt" data-mode="both"><b>둘 다 빼기</b><small id="lmBoth">매매가 − 기보증금 − 대출금</small></button>
     </div>
     <button type="button" class="modal-close" id="loanModalClose">나중에 고르기</button>
+  </div>
+</div>
+
+<div class="modal" id="ratioModal" hidden role="dialog" aria-modal="true" aria-labelledby="ratioModalTitle">
+  <div class="modal-sheet">
+    <div class="modal-title" id="ratioModalTitle">비례율이 100%가 아닙니다</div>
+    <div class="modal-body" id="ratioModalBody">추정 비례율을 어떻게 적용할까요? (프리미엄·분담금이 함께 달라집니다)</div>
+    <div class="modal-opts" id="ratioModalOpts">
+      <button type="button" class="modal-opt" data-mode="100"><b>비례율 100%로 맞추기</b><small id="rm100">권리가액 = 감정평가액</small></button>
+      <button type="button" class="modal-opt" data-mode="keep"><b id="rmKeepTitle">기존 정보대로 유지</b><small id="rmKeep">권리가액 = 감정평가액 × 비례율</small></button>
+    </div>
+    <button type="button" class="modal-close" id="ratioModalClose">나중에 고르기</button>
   </div>
 </div>
 
@@ -831,7 +853,7 @@
 
   /* ================= 계산 =================
      초기투자금  = 매매가 − (차감 기준: 기보증금 / 대출금 / 둘 다)
-     프리미엄(P) = 매매가 − 감정평가액
+     프리미엄(P) = 매매가 − 권리가액     (권리가액 = 감정평가액 × 비례율/100, 또는 직접 입력)
      권리가액    = 감정평가액 × 비례율/100   (또는 직접 입력)
      추가분담금  = 조합원분양가 − 권리가액   (음수면 환급금)
      총 매수원가 = 매매가 + 추가분담금
@@ -861,7 +883,7 @@
       rights = (appraisal !== null && ratio !== null) ? appraisal * ratio / 100 : null;
     }
 
-    var p = (price !== null && appraisal !== null) ? price - appraisal : null;
+    var p = (price !== null && rights !== null) ? price - rights : null;
     var extra = (union !== null && rights !== null) ? union - rights : null;
     /* 대출금이 없으면 고를 수 있는 기준이 '보증금만 빼기' 하나라 그쪽으로 계산한다. */
     if (loan <= 0) mode = 'deposit';
@@ -884,6 +906,7 @@
   function blankState() {
     return {
       name: '', area: '', applyType: '', price: '', deposit: '', loan: '', appraisal: '', ratio: '100',
+      originalRatio: '',
       rightsMode: 'ratio', rights: '', unionPrice: '',
       newPrice: '', chips: null, presetId: null, deductMode: 'deposit'
     };
@@ -893,7 +916,7 @@
      localStorage에 남아 있던 값이나 바깥에서 넘어온 JSON이
      숫자·부분 객체·별칭 키여도 화면이 깨지지 않게 표준 모양으로 맞춘다. */
   var STR_FIELDS = [
-    'name', 'area', 'applyType', 'price', 'deposit', 'loan', 'appraisal', 'ratio', 'rights',
+    'name', 'area', 'applyType', 'price', 'deposit', 'loan', 'appraisal', 'ratio', 'originalRatio', 'rights',
     'unionPrice', 'newPrice', '_source', '_filledAt', '_note'
   ];
   var ALIAS = { memo: 'name', title: 'name', union: 'unionPrice', new: 'newPrice', rightsValue: 'rights', loanAmount: 'loan' };
@@ -1054,6 +1077,8 @@
      카페 링크는 api/parse-cafe, 붙여넣은 문구는 api/parse-text 로 보내고
      돌아온 state 를 그대로 화면·브리핑 카드·localStorage 에 넣는다. */
   var parseBusy = false;
+  /* 대출금 모달 뒤에 비례율 모달을 이어서 띄울 때 쓰는 표시 */
+  var ratioAskPending = false;
 
   function setMsg(id, kind, text) {
     var n = el(id);
@@ -1077,12 +1102,21 @@
     next._filledAt = nowStamp();
     next._note = j.summary || '';
     state = normalizeState(next);
+    /* 자동 채우기로 들어온 비례율이 100%가 아니면 원본을 기억해 두고 한 번 묻게 한다. */
+    var parsedRatio = parseNum(state.ratio);
+    state.originalRatio = (parsedRatio !== null && Math.abs(parsedRatio - 100) > 0.001) ? (state.ratio || '') : '';
     fillInputs();
     renderUnionChips();
     render();
     saveCurrent();
     if (j.disclosures) saveNotices(j.disclosures);
-    if (compute(state).loan > 0) openLoanAsk();
+    var c = compute(state);
+    var askLoan = c.loan > 0;
+    if (askLoan) openLoanAsk();
+    if (ratioNeedsAsk()) {
+      if (askLoan) ratioAskPending = true;
+      else openRatioAsk();
+    }
     return true;
   }
 
@@ -1433,6 +1467,56 @@
   function closeLoanAsk() {
     var box = el('loanModal');
     if (box) box.hidden = true;
+    if (ratioAskPending) { ratioAskPending = false; openRatioAsk(); }
+  }
+
+  /* ================= 비례율 확인 모달 =================
+     사진·링크·문구로 비례율이 100%가 아닌 값이 들어오면 100%로 맞출지 원본을 유지할지 묻는다. */
+  function ratioNeedsAsk() {
+    var o = parseNum(state.originalRatio);
+    return o !== null && Math.abs(o - 100) > 0.001;
+  }
+
+  function origRatioLabel() {
+    var o = parseNum(state.originalRatio);
+    return o === null ? '' : fmtPct(o) + '%';
+  }
+
+  function openRatioAsk() {
+    if (!ratioNeedsAsk()) return;
+    var o = origRatioLabel();
+    el('ratioModalTitle').textContent = '비례율(' + o + ')이 100%가 아닙니다';
+    el('rm100').textContent = '권리가액 = 감정평가액';
+    el('rmKeepTitle').textContent = '기존 정보대로 ' + o + ' 유지';
+    el('rmKeep').textContent = '권리가액 = 감정평가액 × ' + o;
+    var cur = parseNum(state.ratio);
+    var btns = el('ratioModalOpts').querySelectorAll('.modal-opt');
+    for (var i = 0; i < btns.length; i++) {
+      var m = btns[i].getAttribute('data-mode');
+      btns[i].classList.toggle('primary', m === '100'
+        ? (cur !== null && Math.abs(cur - 100) <= 0.001)
+        : (cur !== null && Math.abs(cur - 100) > 0.001));
+    }
+    el('ratioModal').hidden = false;
+  }
+
+  function closeRatioAsk() {
+    var box = el('ratioModal');
+    if (box) box.hidden = true;
+  }
+
+  /* 입력부 비례율 칸 아래의 전환 칩 — 언제든 100%와 원본을 오간다. */
+  function renderRatioChips() {
+    var box = el('ratioChips');
+    if (!box) return;
+    if (!ratioNeedsAsk()) { box.hidden = true; return; }
+    var cur = parseNum(state.ratio);
+    var on100 = cur !== null && Math.abs(cur - 100) <= 0.001;
+    el('btnRatio100').textContent = '100% 맞추기';
+    el('btnRatioOrig').textContent = '원본 ' + origRatioLabel();
+    el('btnRatio100').classList.toggle('on', on100);
+    el('btnRatioOrig').classList.toggle('on', !on100);
+    box.hidden = false;
   }
 
   /* ================= 렌더: 분양가 칩 ================= */
@@ -1587,6 +1671,7 @@
     renderUnionChips();
     renderApplyTypeChips();
     renderDeduct(c);
+    renderRatioChips();
     renderHelpers(c);
     updateAfStatus();
   }
@@ -2012,7 +2097,7 @@
     var t1 = {
       label: '예상 프리미엄 (P)',
       value: c.p !== null ? fmtAmt(c.p) : '—',
-      note: '매매가 − 감정평가액'
+      note: '매매가 − 권리가액'
     };
     var t2 = {
       label: '준공까지 총 매수원가',
@@ -2388,6 +2473,42 @@
       if (ev.target === el('loanModal')) closeLoanAsk();
     });
 
+    /* 비례율 확인 모달 */
+    var rOpts = el('ratioModalOpts');
+    if (rOpts) rOpts.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.modal-opt') : null;
+      if (!b) return;
+      var mode = b.getAttribute('data-mode');
+      state.ratio = (mode === '100') ? '100' : (state.originalRatio || state.ratio);
+      if (state.rightsMode === 'direct') state.rightsMode = 'ratio';
+      closeRatioAsk();
+      clearPresetMark();
+      fillInputs();
+      onChange();
+      var c = compute(state);
+      toast('비례율 ' + (state.ratio || '—') + '% · 프리미엄 ' + (c.p !== null ? fmtAmt(c.p) : '—'), 2400);
+    });
+    el('ratioModalClose').addEventListener('click', closeRatioAsk);
+    el('ratioModal').addEventListener('click', function (ev) {
+      if (ev.target === el('ratioModal')) closeRatioAsk();
+    });
+
+    /* 비례율 전환 칩 */
+    if (el('btnRatio100')) el('btnRatio100').addEventListener('click', function () {
+      state.ratio = '100';
+      if (state.rightsMode === 'direct') state.rightsMode = 'ratio';
+      clearPresetMark();
+      fillInputs();
+      onChange();
+    });
+    if (el('btnRatioOrig')) el('btnRatioOrig').addEventListener('click', function () {
+      if (state.originalRatio) state.ratio = state.originalRatio;
+      if (state.rightsMode === 'direct') state.rightsMode = 'ratio';
+      clearPresetMark();
+      fillInputs();
+      onChange();
+    });
+
     /* 저장 목록 */
     el('savedList').addEventListener('click', function (ev) {
       var b = ev.target.closest ? ev.target.closest('[data-act]') : null;
@@ -2453,6 +2574,7 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
         if (!el('loanModal').hidden) { closeLoanAsk(); return; }
+        if (el('ratioModal') && !el('ratioModal').hidden) { closeRatioAsk(); return; }
         if (el('pastePanel').classList.contains('show')) { closePaste(); return; }
         exitCapture();
       }

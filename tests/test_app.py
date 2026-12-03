@@ -821,7 +821,7 @@ class RouteTest(unittest.TestCase):
         # 상단 타일: 프리미엄 (P) / 오른쪽 타일은 총 매수원가 그대로
         self.assertIn('id="cPremiumLabel"', html)
         self.assertIn('id="cPremium"', html)
-        self.assertIn("매매가 − 감정평가액", html)
+        self.assertIn("매매가 − 권리가액", html)
         self.assertNotIn('id="cExtraLabel"', html)
         # 세부내역: 프리미엄 행 대신 추가분담금/환급금 행
         self.assertNotIn("['프리미엄 (P)'", html)
@@ -831,6 +831,22 @@ class RouteTest(unittest.TestCase):
         self.assertIn("font-weight:800; color:var(--c-ink2)", html)
         self.assertIn("pngFont(ctx, 800, 10.5)", html)
         self.assertIn("emph ? 800 : 500", html)
+
+    def test_index_ratio_modal_and_switches(self):
+        """비례율이 100%가 아니면 100%/원본을 묻는 모달과 전환 칩이 있고, P는 매매가−권리가액이다."""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="ratioModal"', html)
+        self.assertIn('id="ratioModalOpts"', html)
+        self.assertIn("비례율 100%로 맞추기", html)
+        self.assertIn("권리가액 = 감정평가액 × ", html)
+        self.assertIn("추정 비례율을 어떻게 적용할까요?", html)
+        self.assertIn('id="ratioChips"', html)
+        self.assertIn('id="btnRatio100"', html)
+        self.assertIn('id="btnRatioOrig"', html)
+        # 프리미엄(P) = 매매가 − 권리가액, 부제도 같은 식
+        self.assertIn("var p = (price !== null && rights !== null) ? price - rights : null;", html)
+        self.assertIn("function openRatioAsk", html)
+        self.assertIn("function ratioNeedsAsk", html)
 
     def test_parse_text_returns_loan(self):
         j = self.client.post(
