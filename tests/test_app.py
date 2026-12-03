@@ -1010,7 +1010,50 @@ class RouteTest(unittest.TestCase):
         # 카드(DOM·Canvas PNG)는 cardSubText 한 곳에서, 카톡 요약은 같은 순서로
         self.assertIn("if (prop) parts.push(prop);", html)
         self.assertIn("var specHead = [propTxt, areaTxt]", html)
-        self.assertIn("'propertyType'", html)  # localStorage·저장 매물에 함께 남는다
+        self.assertIn("'propertyType'", html)  # localStorage(현재 조건)에 함께 남는다
+
+    def test_index_manual_accordion_and_saved_removed(self):
+        """입력 4블록은 '매물내역 직접입력' 아코디언에 기본 접힘으로 묶이고, 저장한 매물·💾는 완전히 뺐다."""
+        html = self.client.get("/").get_data(as_text=True)
+
+        # 접이 버튼 — 기본 접힘(▼), 펼치면 ▲로 바뀜
+        self.assertIn('id="btnManual"', html)
+        self.assertIn("매물내역 직접입력 ▼", html)
+        self.assertIn("매물내역 직접입력 ▲", html)
+        self.assertIn('id="manualPanel"', html)
+        self.assertIn("aria-expanded=\"false\"", html)
+        self.assertIn("aria-controls=\"manualPanel\"", html)
+        btn = re.search(r'<button[^>]*id="btnManual"[^>]*>', html)
+        self.assertIsNotNone(btn)
+        self.assertNotIn("open", btn.group(0))  # 초기 로드 시 접힌 상태
+        self.assertIn("function setManualOpen", html)
+        self.assertIn("function toggleManual", html)
+        self.assertIn("setManualOpen(!el('manualPanel').classList.contains('open'))", html)
+        self.assertIn("setManualOpen(false)", html)  # init에서 늘 접힘으로 시작
+        self.assertIn(".manual-panel{ display:none; }", html)
+        self.assertIn(".manual-panel.open{ display:block;", html)
+
+        # 물건·가격·권리·분담금·시세 4블록은 모두 접이 패널 안에 있다.
+        start = html.index('id="manualPanel"')
+        end = html.index('<section class="panel-card">')
+        panel = html[start:end]
+        for head in ("<h2>물건</h2>", "<h2>가격</h2>", "<h2>권리 · 분담금</h2>", "<h2>시세</h2>"):
+            self.assertIn(head, panel)
+        self.assertLess(html.index('id="autofill"'), start)
+        # 자동 채우기·필수 고지정보는 접이 패널 밖에 있어 접힌 채로도 보인다.
+        self.assertLess(html.index('id="noticeBlock"'), start)
+        self.assertNotIn('id="btnManual"', panel)
+
+        # 저장한 매물 섹션·💾 저장 버튼·목록 JS 전부 제거
+        self.assertNotIn("저장한 매물", html)
+        self.assertNotIn('id="btnSave"', html)
+        self.assertNotIn("💾", html)
+        for gone in ("savedList", "savedEmpty", "savedCount", "renderSaved", "listItems", "saveItem", "loadItem", "deleteItem", "K_ITEM"):
+            self.assertNotIn(gone, html)
+        # 하단 고정 바에는 핵심 버튼만 남는다.
+        bar = html[html.index('<div class="bottombar">'):html.index('<div class="capture-actions"')]
+        self.assertIn('id="btnCapture"', bar)
+        self.assertIn('id="btnCopy"', bar)
 
     def test_parse_text_returns_property_type(self):
         j = self.client.post(
