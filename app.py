@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.9.1"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -1544,6 +1544,9 @@ def extract(text, title=""):
         "rights": {"value": _eok_str(r_val), "raw": (rights_kw or {}).get("raw", "")},
     }
 
+    # 보증금이 0이고 대출금만 있으면 '대출금만 빼기'가 실투자금과 맞는다(한남5구역 42/0/20 → 초투 22억).
+    deduct_mode = "loan" if ((deposit or 0) <= 0 and (l_val or 0) > 0) else "deposit"
+
     state = {
         "name": name,
         "area": area,
@@ -1551,7 +1554,7 @@ def extract(text, title=""):
         "price": fields["price"]["value"],
         "deposit": fields["deposit"]["value"],
         "loan": fields["loan"]["value"],
-        "deductMode": "deposit",
+        "deductMode": deduct_mode,
         "appraisal": fields["appraisal"]["value"],
         "ratio": ratio_out,
         "rightsMode": rights_mode,
@@ -2248,6 +2251,9 @@ def state_from_vision(obj):
         "rights": {"value": _eok_str(r_val), "raw": _raw_manwon(rights)},
     }
 
+    # 보증금이 0이고 대출금만 있으면 '대출금만 빼기'가 실투자금과 맞는다(한남5구역 42/0/20 → 초투 22억).
+    deduct_mode = "loan" if ((deposit or 0) <= 0 and (l_val or 0) > 0) else "deposit"
+
     state = {
         "name": name,
         "area": area,
@@ -2255,7 +2261,7 @@ def state_from_vision(obj):
         "price": fields["price"]["value"],
         "deposit": fields["deposit"]["value"],
         "loan": fields["loan"]["value"],
-        "deductMode": "deposit",
+        "deductMode": deduct_mode,
         "appraisal": fields["appraisal"]["value"],
         "ratio": ratio_out,
         "rightsMode": rights_mode,

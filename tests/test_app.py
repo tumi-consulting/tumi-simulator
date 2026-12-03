@@ -401,6 +401,7 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(st["price"], "42")
         self.assertEqual(st["loan"], "20")
         self.assertEqual(st["deposit"], "0")
+        self.assertEqual(st["deductMode"], "loan")
         self.assertFalse(any("초기투자금" in w for w in parsed["warnings"]))
 
     def test_deposit_mismatch_warning_accounts_for_loan(self):
@@ -556,6 +557,7 @@ class VisionJsonTest(unittest.TestCase):
         self.assertEqual(st["price"], "42")
         self.assertEqual(st["deposit"], "0")
         self.assertEqual(st["loan"], "20")
+        self.assertEqual(st["deductMode"], "loan")  # 보증금 0이면 대출금만 빼기(초투 22억)
         self.assertEqual(parsed["fields"]["deposit"]["from"], "본문 표기(임대 없음)")
         # 대출금을 보증금으로 중복 계산하지 않으므로 초기투자금 경고도 없다
         self.assertFalse(any("초기투자금" in w for w in parsed["warnings"]))
