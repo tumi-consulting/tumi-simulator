@@ -264,6 +264,46 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(sim.find_apply_type("114 타입"), "114타입")
         self.assertEqual(sim.find_apply_type("84㎡"), "")
 
+    def test_loan_amount_parsed(self):
+        """대출금·대출·융자 금액을 억 문자열로 따로 뽑는다."""
+        parsed = sim.extract(
+            "마천2구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 감정 6억 / 대출금 3억", "마천2구역 84㎡"
+        )
+        self.assertEqual(parsed["state"]["loan"], "3")
+        self.assertEqual(parsed["fields"]["loan"]["raw"], "3억")
+        self.assertEqual(parsed["state"]["deposit"], "0.7")  # 기보증금은 그대로 초투 역산
+        self.assertIn("대출금 3억", parsed["summary"])
+        self.assertEqual(parsed["labels"]["loan"], "3억")
+        self.assertEqual(parsed["eok"]["loan"], 3)
+
+        got = sim.extract("성북2구역 / 매매 7.5억 / 융자금 2억5,000만", "성북2구역")
+        self.assertEqual(got["state"]["loan"], "2.5")
+
+    def test_loan_none_and_zero(self):
+        """'융자 없음'은 빈값, '대출금 0'은 0으로 돌려준다."""
+        none_loan = sim.extract("마천2구역 / 매매 7.5억 / 융자 없음", "마천2구역")
+        self.assertEqual(none_loan["state"]["loan"], "")
+        zero_loan = sim.extract(
+            "물건상세정보\n※ 금액단위: 만원\n매매가 62,000\n보증금 0\n대출금 0", "물건상세정보"
+        )
+        self.assertEqual(zero_loan["state"]["loan"], "0")
+
+    def test_loan_ignores_loan_available_wording(self):
+        """'대출 가능 3억' 같은 안내 문구의 숫자는 대출금이 아니다."""
+        parsed = sim.extract("마천2구역 / 매매 7.5억 / 대출 가능 3억", "마천2구역")
+        self.assertEqual(parsed["state"]["loan"], "")
+
+    def test_loan_from_disclosure_block(self):
+        text = """필수고지정보
+        서울 송파구 마천동 1-1 /
+        물건종류 / 단독주택 / 거래형태 / 매매 /
+        가격 / 매매가:8억 / 초기투자금:5억 /
+        융자금 / 1억 5,000만 /
+        """
+        parsed = sim.extract(text, "")
+        self.assertEqual(parsed["state"]["loan"], "1.5")
+        self.assertEqual(parsed["state"]["deposit"], "3")
+
 
 class DisclosureTest(unittest.TestCase):
     def test_real_block(self):
@@ -444,6 +484,31 @@ class RouteTest(unittest.TestCase):
         # 카드·카톡 요약은 신청 타입만 붙이고 기존 물건 면적은 붙이지 않는다.
         self.assertIn("function unionLabel()", html)
         self.assertNotIn("' (' + state.area.trim() + ')'", html)
+
+    def test_index_loan_field_pyeong_and_deduct_mode(self):
+        """대출금 입력·차감 기준 3버튼·확인 모달·평 환산이 화면에 있다."""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="f-loan"', html)
+        self.assertIn("대출금 (선택)", html)
+        self.assertIn("보증금만 빼기", html)
+        self.assertIn("대출금만 빼기", html)
+        self.assertIn("둘 다 빼기", html)
+        self.assertIn('id="deductOpts"', html)
+        self.assertIn('id="loanModal"', html)
+        self.assertIn("대출금(' + lv + ')이 확인됐습니다", html)
+        # 평 환산 — 입력칸은 ㎡ 그대로, 카드·PNG·카톡만 평으로
+        self.assertIn("function areaPyeongText", html)
+        self.assertIn("3.305785", html)
+        self.assertIn("약 ' + p + '평", html)
+        self.assertIn("function initSubText", html)
+
+    def test_parse_text_returns_loan(self):
+        j = self.client.post(
+            "/api/parse-text",
+            json={"text": "마천2구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 대출금 3억"},
+        ).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["state"]["loan"], "3")
 
     def test_parse_text(self):
         j = self.client.post("/api/parse-text", json={"text": Macheon_TEXT}).get_json()

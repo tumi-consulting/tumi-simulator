@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -743,6 +743,9 @@ _DISCLOSURE_ALIASES = {
     "중도금": "중도금",
     "잔금": "잔금",
     "융자금": "융자금",
+    "대출금": "융자금",
+    "대출": "융자금",
+    "융자": "융자금",
     "임대차": "임대차",
     "광고대행여부": "광고대행 여부",
     "비고": "비고",
@@ -1237,6 +1240,14 @@ KW = {
     "appraisal": [r"감정평가액", r"감정평가", r"감정가", r"감정가액", r"감정"],
     "chodu": [r"초기투자금", r"초기투자비", r"초투금", r"초투"],
     "deposit": [r"기보증금", r"임대보증금", r"전세보증금", r"보증금", r"전세"],
+    # 대출금·융자는 초기투자금 차감 기준을 고르는 항목이라 따로 뽑는다.
+    # '대출 가능/한도/이자' 같은 안내 문구 뒤 숫자는 대출금이 아니므로 건너뛴다.
+    "loan": [
+        r"대출금",
+        r"융자금",
+        r"대출(?!\s*(?:가능|한도|이자|금리|상환|승계|금액|문의))",
+        r"융자(?!\s*(?:가능|한도|이자|금리|상환|승계))",
+    ],
     "union": [r"조합원\s*분양가", r"조합\s*분양가", r"조합원가", r"분양가", r"분담금"],
     "new": [
         r"준공\s*후\s*(?:예상\s*)?(?:신축\s*)?시세",
@@ -1295,6 +1306,9 @@ def extract(text, title=""):
     dep_explicit = find_kw_money(body, KW["deposit"], used=used, man=man)
     if dep_explicit:
         used.add(dep_explicit["at"])
+    loan_explicit = find_kw_money(body, KW["loan"], used=used, man=man)
+    if loan_explicit:
+        used.add(loan_explicit["at"])
     union = find_kw_money(body, KW["union"], used=used, man=man)
     if union:
         used.add(union["at"])
@@ -1310,6 +1324,7 @@ def extract(text, title=""):
     a_val = appraisal["eok"] if appraisal else None
     c_val = chodu["eok"] if chodu else None
     d_val = dep_explicit["eok"] if dep_explicit else None
+    l_val = loan_explicit["eok"] if loan_explicit else None
     u_val = union["eok"] if union else None
     n_val = newp["eok"] if newp else None
     r_val = rights_kw["eok"] if rights_kw else None
@@ -1344,6 +1359,11 @@ def extract(text, title=""):
             if got:
                 d_val = got["eok"]
                 dep_explicit = got
+        if l_val is None:
+            got = disc_money("융자금", "대출금")
+            if got:
+                l_val = got["eok"]
+                loan_explicit = got
         if u_val is None:
             got = disc_money("조합원분양가", "분양가")
             if got:
@@ -1436,6 +1456,10 @@ def extract(text, title=""):
             "raw": (dep_explicit or chodu or {}).get("raw", ""),
             "from": deposit_from,
         },
+        "loan": {
+            "value": _eok_str(l_val),
+            "raw": (loan_explicit or {}).get("raw", ""),
+        },
         "unionPrice": {"value": _eok_str(u_val), "raw": (union or {}).get("raw", "")},
         "newPrice": {"value": _eok_str(n_val), "raw": (newp or {}).get("raw", "")},
         "rights": {"value": _eok_str(r_val), "raw": (rights_kw or {}).get("raw", "")},
@@ -1447,6 +1471,8 @@ def extract(text, title=""):
         "applyType": apply_type,
         "price": fields["price"]["value"],
         "deposit": fields["deposit"]["value"],
+        "loan": fields["loan"]["value"],
+        "deductMode": "deposit",
         "appraisal": fields["appraisal"]["value"],
         "ratio": ratio_out,
         "rightsMode": rights_mode,
@@ -1462,6 +1488,7 @@ def extract(text, title=""):
         "appraisal": _label(a_val),
         "chodu": _label(c_val),
         "deposit": _label(deposit),
+        "loan": _label(l_val),
         "unionPrice": _label(u_val),
         "newPrice": _label(n_val),
         "rights": _label(r_val),
@@ -1471,6 +1498,7 @@ def extract(text, title=""):
         "appraisal": a_val,
         "chodu": c_val,
         "deposit": deposit,
+        "loan": l_val,
         "unionPrice": u_val,
         "newPrice": n_val,
         "rights": r_val,
@@ -1487,6 +1515,8 @@ def extract(text, title=""):
         summary_parts.append("초투 " + labels["chodu"])
     if labels["deposit"] and deposit:
         summary_parts.append("기보증금 " + labels["deposit"])
+    if labels["loan"] and l_val:
+        summary_parts.append("대출금 " + labels["loan"])
     if labels["unionPrice"]:
         summary_parts.append("분양가 " + labels["unionPrice"])
     if labels["newPrice"]:
@@ -1494,7 +1524,7 @@ def extract(text, title=""):
 
     filled = [
         k
-        for k in ("name", "area", "price", "appraisal", "deposit", "unionPrice", "newPrice")
+        for k in ("name", "area", "price", "appraisal", "deposit", "loan", "unionPrice", "newPrice")
         if fields[k]["value"]
     ]
     missing = [k for k in ("name", "price", "appraisal", "unionPrice") if not fields[k]["value"]]
@@ -1526,7 +1556,9 @@ OCR_PROMPT = (
     "표 위에 '※ 금액단위: 만원'처럼 공통 단위가 적혀 있으면 각 행을 '항목명: 36,264만원'처럼 "
     "숫자 뒤에 그 단위를 붙여 적으세요. '구분 | 예상 | 확정'처럼 열이 둘 이상이면 "
     "첫 번째 열(예상)의 값을 씁니다. 예) '감정가: 36,264만원', '조합분양가: 110,000만원', "
-    "'예상시세: 250,000만원', '보증금: 0만원', '지분비례율: 100%'. "
+    "'예상시세: 250,000만원', '보증금: 0만원', '대출금: 30,000만원', '지분비례율: 100%'. "
+    "보증금과 대출금(융자)은 서로 다른 항목이므로 한 값으로 합치거나 빼지 말고 "
+    "'보증금: …', '대출금: …'처럼 각각의 줄에 그대로 적으세요. "
     "요약하거나 추측하지 말고, 보이지 않는 값은 쓰지 마세요. 텍스트만 출력하세요."
 )
 

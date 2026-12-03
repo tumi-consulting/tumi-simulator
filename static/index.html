@@ -226,6 +226,55 @@
   .chip.on{ border-color:var(--brand-line); background:var(--brand-soft); color:var(--brand); }
   .chip-ghost{ color:var(--ink-3); border-style:dashed; }
 
+  /* ---------- 초기투자금 차감 기준(대출금) ---------- */
+  .deduct{
+    margin:-2px 0 13px; padding:9px 10px 10px; border:1px solid var(--line-2);
+    border-radius:12px; background:var(--surface-2); transition:border-color .15s, background .15s;
+  }
+  .deduct.on{ border-color:var(--brand-line); background:var(--brand-soft); }
+  .deduct-head{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:0 1px 7px; }
+  .deduct-title{ font-size:11.5px; font-weight:800; color:var(--ink-2); letter-spacing:-.01em; }
+  .deduct-hint{ font-size:10.5px; color:var(--ink-3); }
+  .deduct.on .deduct-title{ color:var(--brand); }
+  .deduct.on .deduct-hint{ color:var(--brand); font-weight:700; }
+  .deduct-opts{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+  .deduct-opt{
+    border:1px solid var(--line); background:var(--surface); color:var(--ink-2);
+    border-radius:9px; padding:9px 3px; font-size:11.5px; font-weight:700;
+    letter-spacing:-.03em; line-height:1.25; white-space:nowrap;
+  }
+  .deduct-opt.on{ border-color:var(--brand); background:var(--brand); color:#fff; box-shadow:0 2px 8px rgba(255,107,0,.2); }
+  .deduct-opt[disabled]{ opacity:.45; }
+  .deduct-note{ margin:7px 1px 0; font-size:11px; font-weight:700; color:var(--brand); letter-spacing:-.01em; }
+  .deduct-note:empty{ display:none; }
+
+  /* ---------- 대출금 확인 모달 ---------- */
+  .modal{
+    position:fixed; inset:0; z-index:120; display:flex; align-items:flex-end; justify-content:center;
+    padding:16px; background:rgba(16,18,20,.44);
+  }
+  @media (min-width:700px){ .modal{ align-items:center; } }
+  .modal-sheet{
+    width:100%; max-width:420px; background:var(--surface); border:1px solid var(--line);
+    border-radius:18px; padding:18px 16px 12px; box-shadow:0 18px 48px rgba(20,23,27,.26);
+  }
+  .modal-title{ font-size:15.5px; font-weight:800; letter-spacing:-.025em; line-height:1.35; }
+  .modal-body{ margin-top:6px; font-size:12.5px; color:var(--ink-2); line-height:1.55; }
+  .modal-opts{ display:flex; flex-direction:column; gap:7px; margin-top:14px; }
+  .modal-opt{
+    display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left;
+    border:1px solid var(--line); background:var(--surface); border-radius:12px; padding:12px 13px;
+  }
+  .modal-opt b{ font-size:13.5px; font-weight:800; letter-spacing:-.02em; }
+  .modal-opt small{ font-size:11px; font-weight:600; color:var(--ink-3); white-space:nowrap; }
+  .modal-opt.primary{ border-color:var(--brand-line); background:var(--brand-soft); }
+  .modal-opt.primary small{ color:var(--brand); }
+  .modal-opt:active{ background:var(--surface-2); }
+  .modal-close{
+    width:100%; margin-top:6px; border:0; background:transparent; color:var(--ink-3);
+    font-size:12px; font-weight:700; padding:10px 4px 4px;
+  }
+
   /* ---------- saved ---------- */
   .saved-list{ display:flex; flex-direction:column; gap:7px; }
   .saved-row{ display:flex; align-items:stretch; gap:7px; }
@@ -507,6 +556,23 @@
         <input class="input" id="f-deposit" type="text" inputmode="decimal" placeholder="예) 0.7 · 7000" autocomplete="off">
         <div class="help" id="h-deposit"></div>
       </div>
+      <div class="field">
+        <label class="flabel" for="f-loan">대출금 (선택)</label>
+        <input class="input" id="f-loan" type="text" inputmode="decimal" placeholder="예) 3 · 30000" autocomplete="off">
+        <div class="help" id="h-loan"></div>
+      </div>
+      <div class="deduct" id="deductBox">
+        <div class="deduct-head">
+          <span class="deduct-title">초기투자금에서 뺄 항목</span>
+          <span class="deduct-hint" id="deductHint">대출금을 넣으면 켜져요</span>
+        </div>
+        <div class="deduct-opts" id="deductOpts">
+          <button type="button" class="deduct-opt on" data-mode="deposit">보증금만 빼기</button>
+          <button type="button" class="deduct-opt" data-mode="loan" disabled>대출금만 빼기</button>
+          <button type="button" class="deduct-opt" data-mode="both" disabled>둘 다 빼기</button>
+        </div>
+        <div class="deduct-note" id="deductNote"></div>
+      </div>
     </div>
 
     <div class="block">
@@ -658,6 +724,19 @@
   <textarea id="copyText" readonly></textarea>
 </div>
 
+<div class="modal" id="loanModal" hidden role="dialog" aria-modal="true" aria-labelledby="loanModalTitle">
+  <div class="modal-sheet">
+    <div class="modal-title" id="loanModalTitle">대출금이 확인됐습니다</div>
+    <div class="modal-body" id="loanModalBody">초기투자금 계산 시 무엇을 뺄까요?</div>
+    <div class="modal-opts" id="loanModalOpts">
+      <button type="button" class="modal-opt" data-mode="deposit"><b>보증금만 빼기</b><small id="lmDep">매매가 − 기보증금</small></button>
+      <button type="button" class="modal-opt" data-mode="loan"><b>대출금만 빼기</b><small id="lmLoan">매매가 − 대출금</small></button>
+      <button type="button" class="modal-opt" data-mode="both"><b>둘 다 빼기</b><small id="lmBoth">매매가 − 기보증금 − 대출금</small></button>
+    </div>
+    <button type="button" class="modal-close" id="loanModalClose">나중에 고르기</button>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -750,17 +829,24 @@
   }
 
   /* ================= 계산 =================
-     초기투자금  = 매매가 − 기보증금
+     초기투자금  = 매매가 − (차감 기준: 기보증금 / 대출금 / 둘 다)
      프리미엄(P) = 매매가 − 감정평가액
      권리가액    = 감정평가액 × 비례율/100   (또는 직접 입력)
      추가분담금  = 조합원분양가 − 권리가액   (음수면 환급금)
      총 매수원가 = 매매가 + 추가분담금
      안전마진    = 신축 시세 − 총 매수원가 */
+  function deductModeOf(s) {
+    return (s.deductMode === 'loan' || s.deductMode === 'both') ? s.deductMode : 'deposit';
+  }
+
   function compute(s) {
     var price = parseAmount(s.price);
     var appraisal = parseAmount(s.appraisal);
     var deposit = parseAmount(s.deposit);
     if (deposit === null) deposit = 0;
+    var loan = parseAmount(s.loan);
+    if (loan === null) loan = 0;
+    var mode = deductModeOf(s);
     var union = parseAmount(s.unionPrice);
     var newPrice = parseAmount(s.newPrice);
     var ratioIn = parseNum(s.ratio);
@@ -776,12 +862,18 @@
 
     var p = (price !== null && appraisal !== null) ? price - appraisal : null;
     var extra = (union !== null && rights !== null) ? union - rights : null;
-    var init = price !== null ? price - deposit : null;
+    /* 대출금이 없으면 고를 수 있는 기준이 '보증금만 빼기' 하나라 그쪽으로 계산한다. */
+    if (loan <= 0) mode = 'deposit';
+    var deduct = 0;
+    if (mode !== 'loan') deduct += deposit;
+    if (mode !== 'deposit') deduct += loan;
+    var init = price !== null ? price - deduct : null;
     var total = price !== null ? price + (extra || 0) : null;
     var margin = (newPrice !== null && total !== null) ? newPrice - total : null;
 
     return {
-      price: price, appraisal: appraisal, deposit: deposit, union: union, newPrice: newPrice,
+      price: price, appraisal: appraisal, deposit: deposit, loan: loan, deductMode: mode,
+      union: union, newPrice: newPrice,
       ratio: ratio, rights: rights, p: p, extra: extra,
       init: init, total: total, margin: margin
     };
@@ -790,9 +882,9 @@
   /* ================= 상태 ================= */
   function blankState() {
     return {
-      name: '', area: '', applyType: '', price: '', deposit: '', appraisal: '', ratio: '100',
+      name: '', area: '', applyType: '', price: '', deposit: '', loan: '', appraisal: '', ratio: '100',
       rightsMode: 'ratio', rights: '', unionPrice: '',
-      newPrice: '', chips: null, presetId: null
+      newPrice: '', chips: null, presetId: null, deductMode: 'deposit'
     };
   }
 
@@ -800,10 +892,10 @@
      localStorage에 남아 있던 값이나 바깥에서 넘어온 JSON이
      숫자·부분 객체·별칭 키여도 화면이 깨지지 않게 표준 모양으로 맞춘다. */
   var STR_FIELDS = [
-    'name', 'area', 'applyType', 'price', 'deposit', 'appraisal', 'ratio', 'rights',
+    'name', 'area', 'applyType', 'price', 'deposit', 'loan', 'appraisal', 'ratio', 'rights',
     'unionPrice', 'newPrice', '_source', '_filledAt', '_note'
   ];
-  var ALIAS = { memo: 'name', title: 'name', union: 'unionPrice', new: 'newPrice', rightsValue: 'rights' };
+  var ALIAS = { memo: 'name', title: 'name', union: 'unionPrice', new: 'newPrice', rightsValue: 'rights', loanAmount: 'loan' };
 
   function sstr(v) { return (v === null || v === undefined) ? '' : String(v); }
 
@@ -838,6 +930,7 @@
     }
 
     d.rightsMode = (o.rightsMode === 'direct') ? 'direct' : 'ratio';
+    d.deductMode = (o.deductMode === 'loan' || o.deductMode === 'both') ? o.deductMode : 'deposit';
 
     /* 예전 저장값이 면적('59㎡')을 신청 타입 자리에 넣은 경우 타입으로 바꾼다. */
     var at = (d.applyType || '').match(/^(\d{2,3})\s*(?:㎡|평)$/);
@@ -988,6 +1081,7 @@
     render();
     saveCurrent();
     if (j.disclosures) saveNotices(j.disclosures);
+    if (compute(state).loan > 0) openLoanAsk();
     return true;
   }
 
@@ -1314,6 +1408,31 @@
     }).catch(function () {});
   }
 
+  /* ================= 대출금 확인 모달 =================
+     사진·링크·문구 자동 채우기로 대출금이 들어오면 차감 기준을 바로 묻게 한다. */
+  function openLoanAsk() {
+    var c = compute(state);
+    if (!(c.loan > 0)) return;
+    var lv = fmtAmt(c.loan);
+    el('loanModalTitle').textContent = '대출금(' + lv + ')이 확인됐습니다';
+    el('loanModalBody').textContent =
+      '초기투자금 계산 시 무엇을 뺄까요? 지금은 ' + initSubText(c) + ' = ' +
+      (c.init !== null ? fmtAmt(c.init) : '—') + ' 로 계산됐습니다.';
+    el('lmDep').textContent = '매매가 − 기보증금' + (c.deposit > 0 ? ' ' + fmtAmt(c.deposit) : '');
+    el('lmLoan').textContent = '매매가 − 대출금 ' + lv;
+    el('lmBoth').textContent = '매매가 − 기보증금' + (c.deposit > 0 ? ' ' + fmtAmt(c.deposit) : '') + ' − 대출금 ' + lv;
+    var btns = el('loanModalOpts').querySelectorAll('.modal-opt');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('primary', btns[i].getAttribute('data-mode') === c.deductMode);
+    }
+    el('loanModal').hidden = false;
+  }
+
+  function closeLoanAsk() {
+    var box = el('loanModal');
+    if (box) box.hidden = true;
+  }
+
   /* ================= 렌더: 분양가 칩 ================= */
   function renderUnionChips() {
     var chips = (state.chips && state.chips.length) ? state.chips : DEFAULT_CHIPS;
@@ -1376,11 +1495,40 @@
   }
 
   /* ================= 렌더: 카드 ================= */
+  /* ================= 평 환산 (손님 전달용 카드) =================
+     입력칸은 ㎡ 표기를 그대로 두고, 카드 부제·PNG·카톡 요약에서만 평으로 바꿔 보여준다.
+     예) '대지 76.00㎡ / 전용 23.14㎡' → '대지 약 23평 / 전용 약 7평' */
+  var M2_PER_PYEONG = 3.305785;
+
+  function areaPyeongText(raw) {
+    var s = String(raw === null || raw === undefined ? '' : raw).trim();
+    if (!s) return '';
+    if (s.indexOf('㎡') === -1 && s.indexOf('m²') === -1) return s;  // 이미 평 표기면 그대로
+    var out = s.replace(/(\d+(?:\.\d+)?)\s*(?:㎡|m²)/g, function (all, num) {
+      var p = Math.round(parseFloat(num) / M2_PER_PYEONG);
+      if (!isFinite(p)) return all;
+      return '약 ' + p + '평';
+    });
+    return out.replace(/약\s+약/g, '약').replace(/[ \t]{2,}/g, ' ').trim();
+  }
+
   function cardSubText(c) {
     var parts = [];
-    if ((state.area || '').trim()) parts.push(state.area.trim());
+    var areaTxt = areaPyeongText(state.area);
+    if (areaTxt) parts.push(areaTxt);
     parts.push(c.newPrice !== null ? '신축 시세 반영 추정' : '현재 고시·추정치 기준');
     return parts.join(' · ');
+  }
+
+  /* 초기투자금 계산식 부제 — 선택한 차감 기준을 그대로 보여준다. */
+  function initSubText(c) {
+    var mode = c && c.deductMode ? c.deductMode : deductModeOf(state);
+    var dep = c ? c.deposit : 0;
+    var loan = c ? c.loan : 0;
+    var L = ['매매가'];
+    if (mode !== 'loan') L.push('기보증금' + (dep > 0 ? ' ' + fmtAmt(dep) : ''));
+    if (mode !== 'deposit') L.push('대출금' + (loan > 0 ? ' ' + fmtAmt(loan) : ''));
+    return L.join(' − ');
   }
 
   function specRows(c) {
@@ -1391,6 +1539,7 @@
     if (c.rights !== null) rows.push(['권리가액', fmtAmt(c.rights)]);
     if (c.p !== null) rows.push(['프리미엄 (P)', fmtAmt(c.p)]);
     if ((state.deposit || '').trim() !== '') rows.push(['기보증금', fmtAmt(c.deposit)]);
+    if ((state.loan || '').trim() !== '') rows.push(['대출금', fmtAmt(c.loan)]);
     if (c.union !== null) rows.push([unionLabel(), fmtAmt(c.union)]);
     if (c.newPrice !== null) rows.push(['예상 신축 시세', fmtAmt(c.newPrice)]);
     return rows;
@@ -1406,9 +1555,7 @@
 
     /* 초기투자금 */
     el('cInit').textContent = c.init !== null ? fmtAmt(c.init) : '—';
-    el('cInitSub').textContent = (c.deposit > 0)
-      ? '매매가 − 기보증금 ' + fmtAmt(c.deposit)
-      : '매매가 − 기보증금';
+    el('cInitSub').textContent = initSubText(c);
 
     /* 추가분담금 */
     if (c.extra !== null) {
@@ -1446,14 +1593,41 @@
 
     renderUnionChips();
     renderApplyTypeChips();
+    renderDeduct(c);
     renderHelpers(c);
     updateAfStatus();
+  }
+
+  /* 대출금 차감 기준 버튼 — 대출금이 있을 때만 활성화/강조한다. */
+  function renderDeduct(c) {
+    var box = el('deductBox'), hint = el('deductHint'), note = el('deductNote');
+    var opts = el('deductOpts');
+    if (!box || !opts) return;
+    var hasLoan = c.loan > 0;
+    var mode = hasLoan ? c.deductMode : 'deposit';
+    box.classList.toggle('on', hasLoan);
+    var btns = opts.querySelectorAll('.deduct-opt');
+    for (var i = 0; i < btns.length; i++) {
+      var m = btns[i].getAttribute('data-mode');
+      var on = (m === mode);
+      btns[i].classList.toggle('on', on);
+      btns[i].disabled = (!hasLoan && m !== 'deposit');
+      btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    if (hint) hint.textContent = hasLoan ? '대출금 ' + fmtAmt(c.loan) + ' 반영' : '대출금을 넣으면 켜져요';
+    if (note) {
+      note.textContent = hasLoan
+        ? initSubText(c) + ' = ' + (c.init !== null ? fmtAmt(c.init) : '—')
+        : '';
+    }
   }
 
   function renderHelpers(c) {
     el('h-price').innerHTML = c.price !== null ? '= ' + fmtAmt(c.price, true) : '';
     el('h-deposit').innerHTML = ((state.deposit || '').trim() === '') ? '' :
       (c.deposit !== null ? '= ' + fmtAmt(c.deposit, true) : '');
+    el('h-loan').innerHTML = ((state.loan || '').trim() === '') ? '' :
+      (c.loan > 0 ? '= ' + fmtAmt(c.loan, true) + ' · 대출금' : '= 대출금 없음');
     el('h-appraisal').innerHTML = c.appraisal !== null ? '= ' + fmtAmt(c.appraisal, true) : '';
 
     if (state.rightsMode === 'ratio') {
@@ -1483,6 +1657,7 @@
     el('f-applyType').value = state.applyType || '';
     el('f-price').value = state.price || '';
     el('f-deposit').value = state.deposit || '';
+    el('f-loan').value = state.loan || '';
     el('f-appraisal').value = state.appraisal || '';
     el('f-ratio').value = state.ratio || '';
     el('f-rights').value = state.rights || '';
@@ -1570,19 +1745,22 @@
     L.push('▪️ ' + title);
     L.push('▪️ TUMI 재개발 매수 시뮬레이션 · ' + dateStr);
     L.push('');
-    if (c.init !== null) L.push('▪️ 초기투자금 ' + fmtAmt(c.init) + ' (매매가 − 기보증금)');
+    if (c.init !== null) L.push('▪️ 초기투자금 ' + fmtAmt(c.init) + ' (' + initSubText(c) + ')');
     if (c.extra !== null) L.push('▪️ ' + (c.extra < 0 ? '예상 환급금 ' : '예상 추가분담금 ') + fmtAmt(Math.abs(c.extra)));
     if (c.total !== null) L.push('▪️ 준공까지 총 매수원가 ' + fmtAmt(c.total));
     if (c.margin !== null) {
       L.push('▪️ 예상 안전마진 ' + (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin));
     }
     L.push('');
+    var areaTxt = areaPyeongText(state.area);
+    if (areaTxt) L.push('▫️ ' + areaTxt);
     if (c.price !== null) L.push('▫️ 매매가 ' + fmtAmt(c.price));
     if (c.appraisal !== null) L.push('▫️ 감정평가액 ' + fmtAmt(c.appraisal));
     if (c.ratio !== null) L.push('▫️ 추정 비례율 ' + fmtPct(c.ratio) + '%');
     if (c.rights !== null) L.push('▫️ 권리가액 ' + fmtAmt(c.rights));
     if (c.p !== null) L.push('▫️ 프리미엄(P) ' + fmtAmt(c.p));
     if ((state.deposit || '').trim() !== '') L.push('▫️ 기보증금 ' + fmtAmt(c.deposit));
+    if ((state.loan || '').trim() !== '') L.push('▫️ 대출금 ' + fmtAmt(c.loan));
     if (c.union !== null) L.push('▫️ ' + unionLabel() + ' ' + fmtAmt(c.union));
     if (c.newPrice !== null) L.push('▫️ 예상 신축 시세 ' + fmtAmt(c.newPrice));
     L.push('');
@@ -1831,9 +2009,7 @@
     y += 1;
     pngFont(ctx, 500, 11.5);
     ctx.fillStyle = PNG_INK2;
-    lines = pngWrap(ctx, (c.deposit > 0)
-      ? '매매가 − 기보증금 ' + fmtAmt(c.deposit)
-      : '매매가 − 기보증금', iw);
+    lines = pngWrap(ctx, initSubText(c), iw);
     for (i = 0; i < lines.length; i++) { ctx.fillText(lines[i], PX, y); y += 16; }
     y += 4;
 
@@ -2108,7 +2284,7 @@
     /* 텍스트 입력 */
     var map = [
       ['f-name', 'name'], ['f-area', 'area'], ['f-price', 'price'], ['f-deposit', 'deposit'],
-      ['f-appraisal', 'appraisal'], ['f-union', 'unionPrice'], ['f-new', 'newPrice']
+      ['f-loan', 'loan'], ['f-appraisal', 'appraisal'], ['f-union', 'unionPrice'], ['f-new', 'newPrice']
     ];
     map.forEach(function (m) {
       var node = el(m[0]);
@@ -2189,6 +2365,36 @@
       onChange();
     });
 
+    /* 초기투자금 차감 기준 (보증금만 / 대출금만 / 둘 다) */
+    var dOpts = el('deductOpts');
+    if (dOpts) dOpts.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.deduct-opt') : null;
+      if (!b || b.disabled) return;
+      var mode = b.getAttribute('data-mode');
+      if (!mode) return;
+      state.deductMode = mode;
+      clearPresetMark();
+      onChange();
+      var c = compute(state);
+      toast('초기투자금을 다시 계산했어요 · ' + (c.init !== null ? fmtAmt(c.init) : '—'), 1800);    });
+
+    /* 대출금 확인 모달 */
+    var mOpts = el('loanModalOpts');
+    if (mOpts) mOpts.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.modal-opt') : null;
+      if (!b) return;
+      state.deductMode = b.getAttribute('data-mode') || 'deposit';
+      closeLoanAsk();
+      clearPresetMark();
+      onChange();
+      var c = compute(state);
+      toast('초기투자금 ' + (c.init !== null ? fmtAmt(c.init) : '—') + ' 로 다시 계산했어요', 2200);
+    });
+    el('loanModalClose').addEventListener('click', closeLoanAsk);
+    el('loanModal').addEventListener('click', function (ev) {
+      if (ev.target === el('loanModal')) closeLoanAsk();
+    });
+
     /* 저장 목록 */
     el('savedList').addEventListener('click', function (ev) {
       var b = ev.target.closest ? ev.target.closest('[data-act]') : null;
@@ -2253,6 +2459,7 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        if (!el('loanModal').hidden) { closeLoanAsk(); return; }
         if (el('pastePanel').classList.contains('show')) { closePaste(); return; }
         exitCapture();
       }
