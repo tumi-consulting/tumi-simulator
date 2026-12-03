@@ -945,9 +945,36 @@ def _part_to_eok(numstr, unit):
     return None
 
 
-def read_money(text, start, window=28):
-    """start 뒤 첫 금액을 읽는다. '7억 5,000만'처럼 이어지는 표기도 합산한다."""
+_BARE_BAD = re.compile(r"(?:세대|가구|평형|평|㎡|m²|년|월|일|층|%|억|만|조|원)")
+
+
+def _bare_man(text, pos):
+    """'6억3000'의 3000처럼 단위 없이 붙은 1~4자리 숫자를 만원으로 환산한다.
+
+    뒤에 세대·평·년 같은 단위가 바로 오면 금액이 아니므로 읽지 않는다.
+    """
+    m = re.match(r"[ \t]?(\d{1,4}(?:,\d{3})*)", text[pos:])
+    if not m:
+        return None
+    num = m.group(1)
+    if "," in num and not re.fullmatch(r"\d{1,3}(?:,\d{3})+", num):
+        return None
+    if _BARE_BAD.match(text[pos + m.end():]):
+        return None
+    return float(num.replace(",", "")) / 10000.0, m.end()
+
+
+def read_money(text, start, window=28, used=None):
+    """start 뒤 첫 금액을 읽는다. '7억 5,000만'처럼 이어지는 표기도 합산한다.
+
+    used 에 담긴 위치의 금액은 이미 다른 항목이 가져간 값이라 건너뛰고 그 뒤 금액을 읽는다
+    (매물 표의 '매매가 / 초기투자금 / 6억3000 / 4억8900' 같은 열 배치 대응).
+    """
     m = _PART.search(text, start, start + window)
+    for _ in range(3):
+        if not m or not used or m.start() not in used:
+            break
+        m = _PART.search(text, m.end(), m.end() + window)
     if not m:
         return None
     total = _part_to_eok(m.group(1), m.group(2))
@@ -956,6 +983,13 @@ def read_money(text, start, window=28):
     raw = text[m.start():m.end()]
     rank = _RANK.get(m.group(2), 0)
     pos = m.end()
+    # 매물 표의 '6억3000'·'4억8900'처럼 억 뒤에 단위 없이 붙은 숫자는 만원으로 읽는다.
+    if m.group(2) == "억":
+        bare = _bare_man(text, pos)
+        if bare:
+            total += bare[0]
+            raw += " " + text[pos:pos + bare[1]].strip()
+            pos += bare[1]
     for _ in range(2):
         gap = re.match(r"[\s,·/+]{0,6}", text[pos:])
         nxt = pos + (gap.end() if gap else 0)
@@ -972,16 +1006,16 @@ def read_money(text, start, window=28):
         raw += " " + text[m2.start():m2.end()]
         rank = r2
         pos = m2.end()
-    return {"eok": round(total, 4), "raw": raw.strip()}
+    return {"eok": round(total, 4), "raw": raw.strip(), "at": m.start()}
 
 
-def find_kw_money(text, patterns, window=28):
+def find_kw_money(text, patterns, window=28, used=None):
     for pat in patterns:
         for m in re.finditer(pat, text):
-            got = read_money(text, m.end(), window)
+            got = read_money(text, m.end(), window, used=used)
             if got:
                 got["keyword"] = m.group(0)
-                got["at"] = m.start()
+                got["kw_at"] = m.start()
                 return got
     return None
 
@@ -1101,11 +1135,20 @@ def extract(text, title=""):
     disc = parse_disclosures(body)
 
     price = find_kw_money(body, KW["price"])
-    appraisal = find_kw_money(body, KW["appraisal"])
-    chodu = find_kw_money(body, KW["chodu"])
-    dep_explicit = find_kw_money(body, KW["deposit"])
-    union = find_kw_money(body, KW["union"])
-    newp = find_kw_money(body, KW["new"])
+    used = {price["at"]} if price else set()
+    appraisal = find_kw_money(body, KW["appraisal"], used=used)
+    if appraisal:
+        used.add(appraisal["at"])
+    chodu = find_kw_money(body, KW["chodu"], used=used)
+    if chodu:
+        used.add(chodu["at"])
+    dep_explicit = find_kw_money(body, KW["deposit"], used=used)
+    if dep_explicit:
+        used.add(dep_explicit["at"])
+    union = find_kw_money(body, KW["union"], used=used)
+    if union:
+        used.add(union["at"])
+    newp = find_kw_money(body, KW["new"], used=used)
     ratio = find_kw_pct(body, RATIO_KW)
 
     warnings = []

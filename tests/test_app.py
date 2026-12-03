@@ -77,6 +77,25 @@ class ExtractTest(unittest.TestCase):
         got2 = sim.read_money("매매 75000", 2)  # 단위 없는 숫자는 읽지 않는다
         self.assertIsNone(got2)
 
+    def test_money_table_style_bare_thousands(self):
+        # 매물 표의 '6억3000' 은 6억 3,000만(6.3억)이다.
+        got = sim.read_money("매매가\n6억3000\n4억8900", 3)
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(got["eok"], 6.3, places=4)
+        got2 = sim.read_money("초투 4억8900", 3)
+        self.assertAlmostEqual(got2["eok"], 4.89, places=4)
+        got3 = sim.read_money("매매가 6억3,000", 3)
+        self.assertAlmostEqual(got3["eok"], 6.3, places=4)
+        # 뒤에 세대·평 같은 단위가 붙은 숫자는 금액이 아니다.
+        got4 = sim.read_money("매매가 6억 3000세대", 3)
+        self.assertAlmostEqual(got4["eok"], 6.0, places=4)
+
+    def test_photo_table_numbers_derive_deposit(self):
+        body = "사당15구역 신속통합기획 선정지\n매매가\n초기투자금\n6억3000\n4억8900\n전세 1억4100\n엘베있는 다세대"
+        parsed = sim.extract(body, "사당15구역")
+        self.assertEqual(parsed["state"]["price"], "6.3")
+        self.assertEqual(parsed["state"]["deposit"], "1.41")
+
     def test_title_only_two_numbers(self):
         parsed = sim.extract("한남5구역 46평 매매42억/초투22억", "한남5구역 46평 매매42억/초투22억")
         self.assertEqual(parsed["state"]["price"], "42")
