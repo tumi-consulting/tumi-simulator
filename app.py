@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -1077,6 +1077,29 @@ def find_kw_money(text, patterns, window=28, used=None, man=False):
     return None
 
 
+def find_kw_moneys(text, patterns, window=28, man=False, limit=8):
+    """같은 항목이 사진 여러 장·표 여러 칸에 나올 때 후보를 모두 모은다.
+
+    사진을 여러 장 이어 붙인 글에서는 첫 번째 값이 늘 맞는 값이 아니므로(예: 같은 매물의
+    '초기투자금'이 148,000만원·153,000만원으로 다르게 찍힌 경우), 보증금처럼 확실한 값과
+    앞뒤가 맞는 후보를 골라 쓸 수 있게 후보 목록을 돌려준다.
+    """
+    out = []
+    seen = set()
+    for pat in patterns:
+        for m in re.finditer(pat, text):
+            got = read_money(text, m.end(), window, man=man)
+            if not got or got["at"] in seen:
+                continue
+            seen.add(got["at"])
+            got["keyword"] = m.group(0)
+            got["kw_at"] = m.start()
+            out.append(got)
+            if len(out) >= limit:
+                return out
+    return out
+
+
 def find_kw_pct(text, patterns):
     for pat in patterns:
         m = re.search(pat + r"\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*%", text)
@@ -1157,6 +1180,14 @@ def _area_canon(label):
     return _AREA_CANON.get(re.sub(r"\s+", "", label or ""), "")
 
 
+def _area_is_zero(num):
+    """'0㎡'는 면적이 아니라 빈 칸(미입력)이므로 면적으로 쓰지 않는다."""
+    try:
+        return float((num or "").replace(",", "")) == 0
+    except ValueError:
+        return False
+
+
 def find_area(text):
     """대지지분과 전용면적을 함께 표시한다. → '대지 76.00㎡ / 전용 23.14㎡'
 
@@ -1170,7 +1201,7 @@ def find_area(text):
     found = {}
 
     def put(canon, num, unit):
-        if canon and num and canon not in found:
+        if canon and num and canon not in found and not _area_is_zero(num):
             found[canon] = num + _area_unit(unit)
 
     # 1) 같은 줄 라벨:값 — '대지지분:75㎡', '전용면적 23.14㎡'
@@ -1209,11 +1240,11 @@ def find_area(text):
             return canon + " " + found[canon]
 
     m = re.search(r"(\d{1,3}(?:\.\d+)?)\s*평", text)
-    if m:
+    if m and not _area_is_zero(m.group(1)):
         return m.group(1) + "평"
-    m = _AREA_VALUE_RE.search(text)
-    if m:
-        return m.group(1) + _area_unit(m.group(2))
+    for m in _AREA_VALUE_RE.finditer(text):
+        if not _area_is_zero(m.group(1)):
+            return m.group(1) + _area_unit(m.group(2))
     return ""
 
 
@@ -1249,12 +1280,13 @@ KW = {
         r"융자(?!\s*(?:가능|한도|이자|금리|상환|승계))",
     ],
     "union": [r"조합원\s*분양가", r"조합\s*분양가", r"조합원가", r"분양가", r"분담금"],
+    # 예상시세는 표의 '예상시세' 행에서만 읽는다. '프리미엄'은 시세가 아니라 매매가와
+    # 조합원분양가의 차액이라 예상시세로 넣으면 엉뚱한 값이 된다(마천3구역 56,645만원).
     "new": [
         r"준공\s*후\s*(?:예상\s*)?(?:신축\s*)?시세",
-        r"예상\s*시세",
+        r"예상\s*(?:신축\s*)?시세",
         r"신축\s*시세",
         r"입주권\s*시세",
-        r"프리미엄",
     ],
     "rights": [r"권리가액", r"권리가"],
 }
@@ -1313,6 +1345,9 @@ def extract(text, title=""):
     if union:
         used.add(union["at"])
     newp = find_kw_money(body, KW["new"], used=used, man=man)
+    if newp is not None and not newp["eok"]:
+        # 표의 '확정' 열이 '예상시세 0만원'이면 0이 아니라 '아직 없음'이다. 0이 아닌 후보를 쓴다.
+        newp = next((a for a in find_kw_moneys(body, KW["new"], man=man) if a["eok"]), None)
     if newp:
         used.add(newp["at"])
     rights_kw = find_kw_money(body, KW["rights"], used=used, man=man)
@@ -1389,24 +1424,36 @@ def extract(text, title=""):
     if guess_note:
         warnings.append(guess_note)
 
-    # 기보증금: 초투가 있으면 매매가 - 초투로 역산, 없으면 기재된 보증금/전세 값.
+    # 사진 여러 장·표 여러 칸에 같은 항목이 다른 값으로 찍히면, 보증금 처럼 확실한 값과
+    # 앞뒤가 맞는 후보를 쓴다. (예: 초기투자금 148,000 / 153,000 중 매매가−보증금과 맞는 쪽)
+    if p_val is not None and d_val is not None:
+        want = p_val - d_val
+        fit = next(
+            (a for a in find_kw_moneys(body, KW["chodu"], man=man) if abs(a["eok"] - want) <= 0.05),
+            None,
+        )
+        if fit is not None:
+            chodu, c_val = fit, fit["eok"]
+
+    # 기보증금: 표에 보증금이 적혀 있으면 그 값을 그대로 쓴다.
+    # 매매가−초투 역산은 보증금이 아예 없을 때만(역산으로 명시된 보증금을 덮어쓰지 않는다).
     deposit = None
     deposit_from = ""
-    if p_val is not None and c_val is not None:
+    if d_val is not None:
+        deposit = d_val
+        deposit_from = "본문 표기"
+        if p_val is not None and c_val is not None and abs(d_val - (p_val - c_val)) > 0.05:
+            warnings.append(
+                "표의 초기투자금(%s)과 매매가−보증금(%s)이 달라요. 보증금 표기를 그대로 넣었어요."
+                % (_label(c_val), _label(p_val - d_val))
+            )
+    elif p_val is not None and c_val is not None:
         deposit = round(p_val - c_val, 4)
         deposit_from = "초투 역산"
         if deposit < 0:
             deposit = None
             deposit_from = ""
             warnings.append("초투가 매매가보다 커서 기보증금을 역산하지 못했어요.")
-        elif d_val is not None and abs(d_val - deposit) > 0.05:
-            warnings.append(
-                "본문 보증금(%s)과 초투 역산(%s)이 달라요. 초투 기준으로 넣었어요."
-                % (_label(d_val), _label(deposit))
-            )
-    elif d_val is not None:
-        deposit = d_val
-        deposit_from = "본문 표기"
 
     zone = find_zone(head, body)
     kind, trade = find_prop_type(head, body)
@@ -1442,6 +1489,8 @@ def extract(text, title=""):
         warnings.append("매매가를 찾지 못했어요. 직접 넣어 주세요.")
     if a_val is None:
         warnings.append("감정평가액을 찾지 못했어요. 직접 넣어 주세요.")
+    if n_val is None:
+        warnings.append("예상시세(준공 후 시세)를 찾지 못했어요. 직접 넣어 주세요.")
     if not area:
         warnings.append("평형을 찾지 못했어요.")
 
@@ -1559,6 +1608,9 @@ OCR_PROMPT = (
     "'예상시세: 250,000만원', '보증금: 0만원', '대출금: 30,000만원', '지분비례율: 100%'. "
     "보증금과 대출금(융자)은 서로 다른 항목이므로 한 값으로 합치거나 빼지 말고 "
     "'보증금: …', '대출금: …'처럼 각각의 줄에 그대로 적으세요. "
+    "표는 행을 하나도 건너뛰지 말고 감정가·지분비례율·조합원분양가·권리가·예상시세·보증금·대출금까지 "
+    "'항목명: 값'으로 모두 적으세요. '확정' 열이 0만원·0%·비어 있으면 그 열은 쓰지 마세요. "
+    "'0㎡'처럼 비어 있는 면적 칸은 그대로 적되, 값이 있는 다른 줄과 섞지 마세요. "
     "요약하거나 추측하지 말고, 보이지 않는 값은 쓰지 마세요. 텍스트만 출력하세요."
 )
 
@@ -1806,6 +1858,395 @@ OCR_MISSING_MSG = (
 
 
 # --------------------------------------------------------------------------
+# 사진 여러 장 → 한 번의 Vision 호출로 구조화 JSON 추출 (정규식보다 우선)
+#
+# 사진마다 글자만 따로 뽑아 이어 붙이면, 사진 사이의 맥락(같은 물건의 다른 화면,
+# 예상/확정 두 열, '0㎡' 빈 칸)을 알 수 없어 오인식이 생긴다. 그래서 모든 사진을
+# 한 번에 모델에 넣고 항목별 JSON을 직접 받는다. 실패하면 기존 글자 추출 + 정규식으로
+# 돌아간다(폴백).
+# --------------------------------------------------------------------------
+
+VISION_JSON_PROMPT = (
+    "너는 대한민국 재개발·재건축·모아타운 매물 중개 프로그램 화면을 읽는 전문가다. "
+    "첨부된 사진들은 같은 물건의 서로 다른 화면이다(모니터를 찍은 사진, 스마트폰 화면 캡처, "
+    "엑셀 물건표, 네이버 카페 표 등 양식이 제각각이고 비스듬히 찍혀 흐릴 수 있다). "
+    "모든 사진을 종합해 하나의 물건으로 정리하고, 아래 형식의 JSON 하나만 출력하라.\n"
+    "1. 글자가 기울거나 호려도 표의 행·열 제목을 보고 어떤 항목인지 판단해 정확히 읽는다. "
+    "행을 건너뛰지 마라(감정가·지분비례율·조합원분양가·권리가·예상시세·보증금·대출금은 특히 빠지면 안 된다).\n"
+    "2. 표에 '구분 | 예상 | 확정'처럼 열이 여럿이면 '예상' 열의 값을 쓴다. "
+    "'확정' 열이 0만원·0%·빈칸이면 무시한다(0을 값으로 쓰지 않는다).\n"
+    "3. 금액(…Manwon)은 모두 만원 단위 정수로 환산한다. '23억'→230000, '7억 7,000만원'→77000, "
+    "'6억3000'→63000, '36,264만원'→36264. 사진에 '※ 금액단위: 만원'이 적혀 있으면 숫자 그대로 만원이다. "
+    "초기투자금은 initialManwon, 권리가액은 rightsManwon에 넣는다.\n"
+    "4. 보증금(전세금)이 사진에 적혀 있으면 반드시 그 값을 depositManwon에 넣는다. "
+    "매매가에서 초기투자금을 뺀 값으로 바꾸거나 따로 계산하지 마라.\n"
+    "5. 면적은 ㎡ 숫자로 넣는다. '0㎡'처럼 비어 있는 칸(미입력)은 무시하고 다른 사진의 유효한 값을 쓴다. "
+    "평으로만 적혀 있으면 areaText에 원문을 넣고 landAreaSqm·exclusiveAreaSqm는 null로 둔다.\n"
+    "6. 사진에 없는 값은 지어내지 말고 null로 둔다. 비례율(ratioPct)이 보이지 않으면 null.\n"
+    "7. districtName은 구역·매물명이다('마천3구역', '성북2구역', '사당15구역' 등). "
+    "applyType은 '59타입'·'84A타입' 같은 조합원 분양 신청 타입이다.\n"
+    "8. notes에는 어느 사진에서 무엇을 읽었는지 짧게 적는다.\n"
+    "출력(JSON만, 설명·따옴표 감싸기·코드블록 없이):\n"
+    '{"districtName": null, "landAreaSqm": null, "exclusiveAreaSqm": null, "areaText": null, '
+    '"buyManwon": null, "depositManwon": null, "initialManwon": null, "loanManwon": null, '
+    '"appraisalManwon": null, "ratioPct": null, "unionPriceManwon": null, "rightsManwon": null, '
+    '"applyType": null, "newPriceManwon": null, "notes": ""}'
+)
+
+
+def _num_or_none(value):
+    """모델이 숫자·'230,000'·'230000만원' 어느 표기로 돌려줘도 숫자로 바꾼다."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip()
+    if not s or s in ("-", "null", "None", "N/A", "없음"):
+        return None
+    s = s.replace("%", "")
+    if re.search(r"㎡|평|세대|년|월|일|층|호", s):
+        return None
+    s = re.sub(r"[,\s]", "", s)
+    s = re.sub(r"(?:만원|만)$", "", s)
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _manwon(value):
+    """금액을 만원 단위 숫자로 맞춘다(모델이 '7.7억'으로 돌려준 경우도 환산)."""
+    if value is None or isinstance(value, bool):
+        return None
+    s = str(value).strip()
+    m = re.search(r"(\d+(?:\.\d+)?)\s*억(?:\s*(\d[\d,]*(?:\.\d+)?)\s*(?:만원|만)?)?", s)
+    if m:
+        n = float(m.group(1)) * 10000.0
+        if m.group(2):
+            n += float(m.group(2).replace(",", ""))
+        return n
+    n = _num_or_none(value)
+    return n
+
+
+def _sqm(num):
+    return ("%g" % round(num, 4)) + "㎡"
+
+
+def _json_obj_from_text(text):
+    """모델 응답에서 JSON 객체만 끄집어낸다(코드블록·앞뒤 설명이 섞여도)."""
+    s = (text or "").strip()
+    s = re.sub(r"^\s*```(?:json)?\s*", "", s, flags=re.I)
+    s = re.sub(r"\s*```\s*$", "", s)
+    try:
+        obj = json.loads(s)
+    except ValueError:
+        m = re.search(r"\{.*\}", s, re.S)
+        if not m:
+            raise OcrError("사진에서 뽑은 값을 정리하지 못했어요.", "ocr_json")
+        try:
+            obj = json.loads(m.group(0))
+        except ValueError:
+            raise OcrError("사진에서 뽑은 값을 정리하지 못했어요.", "ocr_json")
+    if not isinstance(obj, dict):
+        raise OcrError("사진에서 뽑은 값을 정리하지 못했어요.", "ocr_json")
+    return obj
+
+
+def _vision_post(url, payload, headers=None):
+    try:
+        r = requests.post(url, json=payload, headers=headers, timeout=OCR_TIMEOUT)
+    except requests.exceptions.Timeout:
+        raise OcrError("사진 인식이 오래 걸려 중단했어요. 잠시 뒤 다시 시도해 주세요.", "ocr_timeout")
+    except requests.exceptions.RequestException:
+        raise OcrError("이미지 인식 서버에 연결하지 못했어요.", "ocr_network")
+    if r.status_code >= 400:
+        detail = ""
+        try:
+            detail = ((r.json() or {}).get("error") or {}).get("message") or ""
+        except (ValueError, AttributeError):
+            detail = (r.text or "")[:200]
+        raise OcrError(
+            "이미지 인식 API가 오류를 돌려줬어요(%s). %s" % (r.status_code, detail[:180]),
+            "ocr_failed",
+        )
+    try:
+        return r.json()
+    except ValueError:
+        raise OcrError("이미지 인식 결과를 읽지 못했어요.", "ocr_failed")
+
+
+def _vision_gemini_json(images):
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise OcrError("사진 인식 키가 없어요.", "ocr_not_configured")
+    model = os.environ.get("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s"
+        % (quote(model, safe=""), quote(key, safe=""))
+    )
+    parts = [{"text": VISION_JSON_PROMPT}]
+    for mime, b64 in images:
+        parts.append({"inline_data": {"mime_type": mime, "data": b64}})
+    payload = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "maxOutputTokens": 4000,
+            "responseMimeType": "application/json",
+        },
+    }
+    data = _vision_post(url, payload)
+    try:
+        chunks = data["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in chunks)
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise OcrError("이미지 인식 결과를 읽지 못했어요.", "ocr_failed")
+    return _json_obj_from_text(text), model
+
+
+def _vision_openai_json(images):
+    key = os.environ.get("OPENAI_API_KEY")
+    if not key:
+        raise OcrError("사진 인식 키가 없어요.", "ocr_not_configured")
+    model = os.environ.get("OPENAI_VISION_MODEL", "gpt-4o-mini")
+    content = [{"type": "text", "text": VISION_JSON_PROMPT}]
+    for mime, b64 in images:
+        content.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:%s;base64,%s" % (mime, b64), "detail": "high"},
+            }
+        )
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": content}],
+        "max_tokens": 2000,
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+    }
+    data = _vision_post(
+        "https://api.openai.com/v1/chat/completions",
+        payload,
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+    )
+    try:
+        text = data["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError):
+        raise OcrError("이미지 인식 결과를 읽지 못했어요.", "ocr_failed")
+    return _json_obj_from_text(text), model
+
+
+def run_vision_json(provider, images):
+    """사진 1~8장을 한 번에 넣어 항목별 JSON을 받는다. → (dict, 모델명)"""
+    if not images:
+        raise OcrError("사진이 없어요.", "no_image")
+    if provider == "openai":
+        return _vision_openai_json(images)
+    return _vision_gemini_json(images)
+
+
+def _vision_blank(obj):
+    """JSON이 비었는지 — 전부 null이면 글자 추출 폴백을 타야 한다."""
+    for k in (
+        "districtName",
+        "buyManwon",
+        "depositManwon",
+        "initialManwon",
+        "appraisalManwon",
+        "unionPriceManwon",
+        "newPriceManwon",
+        "landAreaSqm",
+        "exclusiveAreaSqm",
+        "areaText",
+    ):
+        v = obj.get(k)
+        if v not in (None, "", "-") and str(v).strip() not in ("null", "None"):
+            return False
+    return True
+
+
+def state_from_vision(obj):
+    """Vision JSON → 화면이 쓰는 state·fields·summary 모양으로 바꾼다."""
+    notes = str(obj.get("notes") or "").strip()
+    name = str(obj.get("districtName") or "").strip()
+    if not name:
+        name = find_zone(notes)
+
+    land = _num_or_none(obj.get("landAreaSqm"))
+    excl = _num_or_none(obj.get("exclusiveAreaSqm"))
+    area_parts = []
+    if land:
+        area_parts.append("대지 " + _sqm(land))
+    if excl:
+        area_parts.append("전용 " + _sqm(excl))
+    area = " / ".join(area_parts) or str(obj.get("areaText") or "").strip()
+
+    price = _manwon(obj.get("buyManwon"))
+    appr = _manwon(obj.get("appraisalManwon"))
+    initial = _manwon(obj.get("initialManwon"))
+    dep = _manwon(obj.get("depositManwon"))
+    loan = _manwon(obj.get("loanManwon"))
+    union = _manwon(obj.get("unionPriceManwon"))
+    newp = _manwon(obj.get("newPriceManwon"))
+    rights = _manwon(obj.get("rightsManwon"))
+    ratio_n = _num_or_none(obj.get("ratioPct"))
+
+    def to_eok(v):
+        return None if v is None else round(v / 10000.0, 4)
+
+    p_val, a_val, c_val = to_eok(price), to_eok(appr), to_eok(initial)
+    d_val, l_val, u_val = to_eok(dep), to_eok(loan), to_eok(union)
+    n_val, r_val = to_eok(newp), to_eok(rights)
+    ratio = _eok_str(ratio_n) if ratio_n else ""
+
+    warnings = []
+
+    # 보증금은 적혀 있으면 그대로. 초기투자금이 있고 보증금이 없을 때만 역산한다.
+    deposit = None
+    deposit_from = ""
+    if d_val is not None:
+        deposit, deposit_from = d_val, "본문 표기"
+        if p_val is not None and c_val is not None and abs(d_val - (p_val - c_val)) > 0.05:
+            warnings.append(
+                "표의 초기투자금(%s)과 매매가−보증금(%s)이 달라요. 보증금 표기를 그대로 넣었어요."
+                % (_label(c_val), _label(p_val - d_val))
+            )
+    elif p_val is not None and c_val is not None:
+        deposit = round(p_val - c_val, 4)
+        deposit_from = "초투 역산"
+        if deposit < 0:
+            deposit, deposit_from = None, ""
+            warnings.append("초투가 매매가보다 커서 기보증금을 역산하지 못했어요.")
+
+    apply_type = ""
+    at_raw = str(obj.get("applyType") or "")
+    m = re.search(r"(\d{2,3}[A-Za-z]?)\s*타입", at_raw)
+    if m:
+        apply_type = m.group(1).upper() + "타입"
+
+    rights_mode = "ratio"
+    rights_out = ""
+    ratio_out = ratio or "100"
+    if not ratio:
+        if r_val is not None and a_val:
+            ratio_out = ""
+            rights_mode = "direct"
+            rights_out = _eok_str(r_val)
+            warnings.append(
+                "비례율 대신 권리가액(%s)으로 계산해요. 실제 고시 비례율로 확인해 주세요."
+                % _label(r_val)
+            )
+        else:
+            warnings.append("비례율이 없어 100%로 넣었어요. 현장에서 실제 고시로 바꿔 주세요.")
+    if p_val is None:
+        warnings.append("매매가를 찾지 못했어요. 직접 넣어 주세요.")
+    if a_val is None:
+        warnings.append("감정평가액을 찾지 못했어요. 직접 넣어 주세요.")
+    if not area:
+        warnings.append("평형을 찾지 못했어요.")
+    if n_val is None:
+        warnings.append("예상시세(준공 후 시세)를 찾지 못했어요. 직접 넣어 주세요.")
+
+    fields = {
+        "name": {"value": name, "raw": name},
+        "area": {"value": area, "raw": area},
+        "price": {"value": _eok_str(p_val), "raw": _raw_manwon(price)},
+        "appraisal": {"value": _eok_str(a_val), "raw": _raw_manwon(appr)},
+        "ratio": {"value": ratio_out, "raw": ratio},
+        "deposit": {"value": _eok_str(deposit), "raw": _raw_manwon(dep), "from": deposit_from},
+        "loan": {"value": _eok_str(l_val), "raw": _raw_manwon(loan)},
+        "unionPrice": {"value": _eok_str(u_val), "raw": _raw_manwon(union)},
+        "newPrice": {"value": _eok_str(n_val), "raw": _raw_manwon(newp)},
+        "rights": {"value": _eok_str(r_val), "raw": _raw_manwon(rights)},
+    }
+
+    state = {
+        "name": name,
+        "area": area,
+        "applyType": apply_type,
+        "price": fields["price"]["value"],
+        "deposit": fields["deposit"]["value"],
+        "loan": fields["loan"]["value"],
+        "deductMode": "deposit",
+        "appraisal": fields["appraisal"]["value"],
+        "ratio": ratio_out,
+        "rightsMode": rights_mode,
+        "rights": rights_out,
+        "unionPrice": fields["unionPrice"]["value"],
+        "newPrice": fields["newPrice"]["value"],
+        "chips": None,
+        "presetId": None,
+    }
+
+    labels = {
+        "price": _label(p_val),
+        "appraisal": _label(a_val),
+        "chodu": _label(c_val),
+        "deposit": _label(deposit),
+        "loan": _label(l_val),
+        "unionPrice": _label(u_val),
+        "newPrice": _label(n_val),
+        "rights": _label(r_val),
+    }
+
+    summary_parts = [x for x in [name, area] if x]
+    if apply_type:
+        summary_parts.append("신청 " + apply_type)
+    if labels["price"]:
+        summary_parts.append("매매 " + labels["price"])
+    if labels["appraisal"]:
+        summary_parts.append("감정가 " + labels["appraisal"])
+    if labels["chodu"]:
+        summary_parts.append("초투 " + labels["chodu"])
+    if labels["deposit"] and deposit:
+        summary_parts.append("기보증금 " + labels["deposit"])
+    if labels["loan"] and l_val:
+        summary_parts.append("대출금 " + labels["loan"])
+    if labels["unionPrice"]:
+        summary_parts.append("분양가 " + labels["unionPrice"])
+    if labels["newPrice"]:
+        summary_parts.append("예상시세 " + labels["newPrice"])
+
+    filled = [
+        k
+        for k in ("name", "area", "price", "appraisal", "deposit", "loan", "unionPrice", "newPrice")
+        if fields[k]["value"]
+    ]
+    missing = [k for k in ("name", "price", "appraisal", "unionPrice") if not fields[k]["value"]]
+
+    return {
+        "state": state,
+        "fields": fields,
+        "eok": {
+            "price": p_val,
+            "appraisal": a_val,
+            "chodu": c_val,
+            "deposit": deposit,
+            "loan": l_val,
+            "unionPrice": u_val,
+            "newPrice": n_val,
+            "rights": r_val,
+        },
+        "labels": labels,
+        "summary": " · ".join(summary_parts),
+        "property_type": "",
+        "trade_type": "",
+        "filled": filled,
+        "missing": missing,
+        "warnings": warnings,
+        "disclosures": {"found": False, "items": [], "map": {}, "raw": "", "address": "", "title": ""},
+        "source_text": notes[:4000],
+    }
+
+
+def _raw_manwon(n):
+    if n is None:
+        return ""
+    return _eok_str(round(n / 10000.0, 4)) + "억"
+
+
+# --------------------------------------------------------------------------
 # 라우트
 # --------------------------------------------------------------------------
 
@@ -1931,6 +2372,41 @@ def parse_image():
     if not provider:
         return jsonify(ok=False, code="ocr_not_configured", error=OCR_MISSING_MSG)
 
+    # 1) 사진 전부를 한 번에 넣어 항목별 JSON을 받는다(모델의 표·열 이해를 그대로 쓴다).
+    vision = None
+    vision_model = ""
+    vision_err = None
+    try:
+        vision, vision_model = run_vision_json(provider, images)
+        if _vision_blank(vision):
+            vision = None
+    except OcrError as e:
+        vision, vision_err = None, e
+    except Exception as e:  # noqa: BLE001 — JSON 경로 문제로 전체가 막히지 않게
+        vision, vision_err = None, OcrError("사진을 읽지 못했어요.(%s)" % type(e).__name__)
+
+    if vision is not None:
+        parsed = state_from_vision(vision)
+        parsed["state"]["_source"] = "image"
+        out = {
+            "ok": True,
+            "source": "image",
+            "ocr": {
+                "provider": provider,
+                "model": vision_model,
+                "mode": "json",
+                "chars": len(parsed.get("source_text") or ""),
+                "images": len(images),
+                "failed": 0,
+            },
+            "ocr_text": json.dumps(vision, ensure_ascii=False)[:6000],
+            "vision": vision,
+            "vision_fallback": "",
+        }
+        out.update(parsed)
+        return jsonify(out)
+
+    # 2) JSON 추출이 실패하면 기존 글자 추출 + 정규식 폴백
     text, model, failures = run_ocr_many(provider, images)
     if failures and len(failures) == len(images):
         err = failures[0][1]
@@ -1963,6 +2439,7 @@ def parse_image():
             "failed": len(failures),
         },
         "ocr_text": text[:6000],
+        "vision_fallback": (vision_err.message if vision_err else "결과가 비어 있음"),
     }
     out.update(parsed)
     return jsonify(out)

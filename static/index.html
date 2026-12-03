@@ -1369,7 +1369,8 @@
       reader.onload = function () {
         var img = new Image();
         img.onload = function () {
-          var max = 1600;
+          // 모니터·폰 화면 글씨가 작아지는 걸 줄이려고 긑은 변 2000px·화질 0.92로 보낸다.
+          var max = 2000;
           var w = img.width, h = img.height;
           var scale = Math.min(1, max / Math.max(w, h));
           var cw = Math.round(w * scale), ch = Math.round(h * scale);
@@ -1378,7 +1379,7 @@
             cv.width = cw;
             cv.height = ch;
             cv.getContext('2d').drawImage(img, 0, 0, cw, ch);
-            resolve(cv.toDataURL('image/jpeg', 0.88));
+            resolve(cv.toDataURL('image/jpeg', 0.92));
           } catch (e) { resolve(reader.result); }
         };
         img.onerror = function () { resolve(reader.result); };

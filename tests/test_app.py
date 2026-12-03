@@ -9,6 +9,7 @@
     LIVE_TEST=1 python3 -m unittest tests.test_app.LiveNetworkTest -v
 """
 
+import json
 import os
 import re
 import sys
@@ -79,6 +80,85 @@ SUNGBUK_TABLE_UNIT_TEXT = """성북2구역 재개발
 조합분양가: 110,000만원
 권리가: 36,264만원
 예상시세: 250,000만원"""
+
+# 마천3구역 모니터 사진 3장(2026-12-03)의 라이브 OCR 결과를 그대로 옮긴 것.
+# - 보증금 77,000만원이 표에 명시되어 있고, 초기투자금은 148,000/153,000 두 값이 섞여 있다.
+# - 21981의 면적 칸은 '0㎡'(미입력), 21980의 예상 열에 감정가·비례율·조합원분양가가 있다.
+MACHEON3_OCR_TEXT = """Briefing View::27450
+물건번호: 27450
+물건번호: 27450 물건종류: 다가구주택 물건상태: 공개·확정 거래구분: 매매 담당자: 직속팀 김경
+Photo MAP
+거여·마천 투자 포인트
+· 강남의 유일한 뉴타운 총15,000세대 이상 주거지로 변모
+· 성내천 복원 추진계획 (한강→성내천→남한산성)
+· 초기 투자금 7억 초반 부터 시작! (인서울, 잠실 진입 교두보역할)
+매매가: 230,000 만원
+임대가가 보증금: 77,000 만원
+임대가가 임대료: 75 만원
+임대가가 만기일자: 2027-02-19
+금융정보 대출/융자: 0 만원
+금융정보 초기투자금: 148,000 만원
+금융정보 개별공시지가: 평당 0 만원
+금융정보 주택공시가격: 69,900 만원
+컨설팅의견
+거래구분: 매매
+상태: 운영
+입주예정일: -
+적: 0㎡
+지급: -
+역세권,세안고
+항: - 대단지 : 2,321세대 - 사업시행임박
+위법건축물: N
+방향: 남동향
+방/욕실: 방: 14 / 욕실: 8
+옵션금액: 0만원
+타현금: 0만원
+취득세: -22,425만원
+기타: 0만원
+소계: -22,425만원
+기 납부액: 0만원
+잔여금액: -22,425만원
+유이자: 0만원
+무이자: 0만원
+연체이자: 0만원
+소계: 0만원
+예상시세: 320,000만원
+안전마진: 112,425만원
+
+기본정보
+물건종류: 다가구주택
+물건상태: 공개·확정 급매
+면적: 대지지분: 175.00㎡ / 전용면적: 318.54㎡
+주소지: 서울 송파구 마
+주요사항: 사업시행인가
+
+정비사업정보
+대표사업명: 마천3구역 재개발
+사업종류: 재개발
+추진단계: 05 조합설립인가
+
+건물정보
+대지지분: 175.00㎡
+전용면적: 318.54㎡
+시공사: 자이
+무료주차: 0대
+유료주차: 0대
+
+투자정보
+투자정보: 초기투자금: 153,000만원
+투자정보: 실투자금: 153,000만원
+투자정보: 매매가: 230,000만원
+투자정보: 보증금: 77,000만원
+투자정보: 대출금: 0만원
+투자정보: 종매가: 207,575만원
+투자정보: 감정가: 180,578만원
+총투자금: 지분비례율: 96%
+총투자금: 조합원분양가: 150,930만원
+총투자금: 권리가: 173,355만원
+총투자금: 추가분담금: -22,425만원
+총투자금: 프리미엄: 56,645만원
+입주잔금: 추가납부액: -22,425만원
+입주잔금: 잔여금액합계: -22,425만원"""
 
 FAKE_ARTICLE = {
     "title": "[단독주택/매매] ★급매★ 한남5구역 46평 매매42억/초투22억",
@@ -303,6 +383,179 @@ class ExtractTest(unittest.TestCase):
         parsed = sim.extract(text, "")
         self.assertEqual(parsed["state"]["loan"], "1.5")
         self.assertEqual(parsed["state"]["deposit"], "3")
+
+
+class Macheon3OcrTest(unittest.TestCase):
+    """마천3구역 모니터 사진 3장(2026-12-03) — 라이브 OCR 결과 그대로.
+
+    표에 보증금 77,000만원이 적혀 있는데 매매가−초투 역산(8.2억)으로 덮어써
+    기보증금이 틀렸고, 21981의 '0㎡'가 면적을 먹고, 21980의 프리미엄이 예상시세로
+    들어가던 문제를 막는다.
+    """
+
+    def test_table_state_matches_listing(self):
+        parsed = sim.extract(MACHEON3_OCR_TEXT, "Briefing View::27450")
+        st = parsed["state"]
+        self.assertEqual(st["name"], "마천3구역")
+        self.assertEqual(st["area"], "대지 175.00㎡ / 전용 318.54㎡")
+        self.assertEqual(st["price"], "23")  # 230,000만원
+        self.assertEqual(st["deposit"], "7.7")  # 77,000만원 — 역산 8.2로 덮어쓰지 않는다
+        self.assertEqual(st["loan"], "0")
+        self.assertEqual(st["appraisal"], "18.0578")  # 180,578만원
+        self.assertEqual(st["ratio"], "96")  # 지분비례율 96%
+        self.assertEqual(st["unionPrice"], "15.093")  # 150,930만원
+        self.assertEqual(st["newPrice"], "32")  # 예상시세 320,000만원
+        self.assertEqual(parsed["fields"]["deposit"]["from"], "본문 표기")
+        self.assertEqual(parsed["eok"]["chodu"], 15.3)  # 표와 맞는 153,000만원을 쓴다
+        self.assertFalse([w for w in parsed["warnings"] if "보증금" in w])
+        self.assertFalse([w for w in parsed["warnings"] if "비례율" in w])
+
+    def test_explicit_deposit_is_never_overwritten_by_reverse_calc(self):
+        parsed = sim.extract(
+            "매매가: 230,000만원\n보증금: 77,000만원\n대출금: 0만원\n초기투자금: 148,000만원",
+            "",
+        )
+        self.assertEqual(parsed["state"]["price"], "23")
+        self.assertEqual(parsed["state"]["deposit"], "7.7")
+        self.assertEqual(parsed["fields"]["deposit"]["from"], "본문 표기")
+        # 표의 초기투자금이 매매가−보증금과 다르면 알려만 주고 보증금은 그대로 둔다.
+        self.assertTrue(any("초기투자금" in w for w in parsed["warnings"]))
+
+    def test_deposit_still_derived_when_missing(self):
+        parsed = sim.extract("매매가: 230,000만원\n초기투자금: 148,000만원", "")
+        self.assertEqual(parsed["state"]["deposit"], "8.2")
+        self.assertEqual(parsed["fields"]["deposit"]["from"], "초투 역산")
+
+    def test_premium_is_not_expected_price(self):
+        """21980만 올렸을 때 프리미엄 56,645를 예상시세로 쓰지 않는다."""
+        text = """물건상세정보
+기본정보
+면적: 대지지분: 175.00㎡ / 전용면적: 318.54㎡
+대표사업명: 마천3구역 재개발
+투자정보
+초기투자금: 153,000만원
+매매가: 230,000만원
+보증금: 77,000만원
+대출금: 0만원
+감정가: 180,578만원
+지분비례율: 96%
+조합원분양가: 150,930만원
+프리미엄: 56,645만원"""
+        parsed = sim.extract(text, "물건상세정보")
+        self.assertEqual(parsed["state"]["newPrice"], "")
+        self.assertIsNone(parsed["eok"]["newPrice"])
+        self.assertTrue(any("예상시세" in w for w in parsed["warnings"]))
+        # 같은 표에서 감정가·비례율·조합원분양가를 놓치지 않는다.
+        self.assertEqual(parsed["state"]["appraisal"], "18.0578")
+        self.assertEqual(parsed["state"]["ratio"], "96")
+        self.assertEqual(parsed["state"]["unionPrice"], "15.093")
+        self.assertEqual(parsed["state"]["deposit"], "7.7")
+
+    def test_zero_area_line_is_ignored(self):
+        self.assertEqual(sim.find_area("적: 0㎡\n지급: -"), "")
+        self.assertEqual(
+            sim.find_area("면적\n적: 0㎡\n면적: 대지지분: 175.00㎡ / 전용면적: 318.54㎡"),
+            "대지 175.00㎡ / 전용 318.54㎡",
+        )
+        parsed = sim.extract("물건번호: 27450\n적: 0㎡\n예상시세: 320,000만원", "")
+        self.assertEqual(parsed["state"]["area"], "")
+        self.assertEqual(parsed["state"]["newPrice"], "32")
+
+
+class VisionJsonTest(unittest.TestCase):
+    """사진 여러 장을 한 번에 Gemini Vision에 넣고 JSON으로 바로 받는 경로."""
+
+    VISION_OBJ = {
+        "districtName": "마천3구역",
+        "landAreaSqm": 175.0,
+        "exclusiveAreaSqm": 318.54,
+        "areaText": None,
+        "buyManwon": 230000,
+        "depositManwon": 77000,
+        "initialManwon": 153000,
+        "loanManwon": 0,
+        "appraisalManwon": 180578,
+        "ratioPct": 96,
+        "unionPriceManwon": 150930,
+        "rightsManwon": 173355,
+        "applyType": None,
+        "newPriceManwon": 320000,
+        "notes": "21979 임대가 표, 21980 예상 열, 21981 수익 표",
+    }
+
+    def setUp(self):
+        self.client = sim.app.test_client()
+
+    def test_state_from_vision_json(self):
+        parsed = sim.state_from_vision(dict(self.VISION_OBJ))
+        st = parsed["state"]
+        self.assertEqual(st["name"], "마천3구역")
+        self.assertEqual(st["area"], "대지 175㎡ / 전용 318.54㎡")
+        self.assertEqual(st["price"], "23")
+        self.assertEqual(st["deposit"], "7.7")
+        self.assertEqual(st["loan"], "0")
+        self.assertEqual(st["appraisal"], "18.0578")
+        self.assertEqual(st["ratio"], "96")
+        self.assertEqual(st["unionPrice"], "15.093")
+        self.assertEqual(st["newPrice"], "32")
+        self.assertEqual(parsed["fields"]["deposit"]["from"], "본문 표기")
+        self.assertFalse(parsed["warnings"])
+
+    def test_vision_deposit_not_recalculated(self):
+        obj = dict(self.VISION_OBJ)
+        obj["initialManwon"] = 148000  # 표의 초기투자금이 보증금과 어긋나는 경우
+        parsed = sim.state_from_vision(obj)
+        self.assertEqual(parsed["state"]["deposit"], "7.7")
+        self.assertEqual(parsed["fields"]["deposit"]["from"], "본문 표기")
+        self.assertTrue(any("초기투자금" in w for w in parsed["warnings"]))
+
+    def test_vision_blank_falls_back(self):
+        self.assertTrue(sim._vision_blank({"districtName": None, "buyManwon": None}))
+        self.assertFalse(sim._vision_blank({"buyManwon": 230000}))
+
+    def test_parse_image_uses_one_vision_call_for_all_photos(self):
+        body = {
+            "candidates": [
+                {"content": {"parts": [{"text": json.dumps(self.VISION_OBJ, ensure_ascii=False)}]}}
+            ]
+        }
+        posts = []
+
+        def fake_post(url, json=None, headers=None, timeout=None):
+            posts.append((url, json))
+            return _FakeResp(status_code=200, json_data=body)
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
+                mock.patch.object(sim.requests, "post", side_effect=fake_post), \
+                mock.patch.object(sim, "run_ocr") as text_ocr:
+            j = self.client.post(
+                "/api/parse-image",
+                json={"images": ["data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,BBBB", "data:image/jpeg;base64,CCCC"]},
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(len(posts), 1)  # 사진 3장을 한 번의 호출로
+        parts = posts[0][1]["contents"][0]["parts"]
+        self.assertEqual(sum(1 for p in parts if "inline_data" in p), 3)
+        self.assertEqual(posts[0][1]["generationConfig"]["responseMimeType"], "application/json")
+        text_ocr.assert_not_called()
+        self.assertEqual(j["ocr"]["mode"], "json")
+        self.assertEqual(j["state"]["name"], "마천3구역")
+        self.assertEqual(j["state"]["deposit"], "7.7")
+        self.assertEqual(j["state"]["appraisal"], "18.0578")
+        self.assertEqual(j["state"]["ratio"], "96")
+        self.assertEqual(j["state"]["unionPrice"], "15.093")
+        self.assertEqual(j["state"]["newPrice"], "32")
+
+    def test_parse_image_falls_back_to_text_when_json_fails(self):
+        with mock.patch.object(sim, "ocr_provider", return_value="gemini"), \
+                mock.patch.object(sim, "run_vision_json", side_effect=sim.OcrError("JSON 실패", "ocr_json")), \
+                mock.patch.object(sim, "run_ocr", return_value=(MACHEON3_OCR_TEXT, "gemini-3.5-flash-lite")):
+            j = self.client.post(
+                "/api/parse-image", json={"image": "data:image/jpeg;base64,AAAA"}
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(j["state"]["deposit"], "7.7")
+        self.assertEqual(j["vision_fallback"], "JSON 실패")
 
 
 class DisclosureTest(unittest.TestCase):
