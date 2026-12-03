@@ -94,6 +94,37 @@ FAKE_ARTICLE = {
     "via": "share_token",
 }
 
+# 로그인 없이 열리는 공개 카페 글 API(v2.1) 응답 모양.
+PUBLIC_API_JSON = {
+    "result": {
+        "cafeId": 26526004,
+        "articleId": 46172,
+        "article": {
+            "id": 46172,
+            "subject": "동작구 사당15구역 신속통합기획 선정지/초특가 급매",
+            "contentHtml": "<p>사당15구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 감정 6억 / 비례율 101.26%</p>",
+            "writer": {"nick": "티엠"},
+            "menu": {"name": "동작구"},
+            "writeDate": "2026-12-03 10:00:00",
+        },
+    }
+}
+
+
+class _FakeResp:
+    """requests 응답 대신 쓰는 최소 객체( status_code · url · json() · text )."""
+
+    def __init__(self, status_code=200, url="", json_data=None, text=""):
+        self.status_code = status_code
+        self.url = url
+        self._json = json_data
+        self.text = text
+
+    def json(self):
+        if self._json is None:
+            raise ValueError("no json")
+        return self._json
+
 
 class ExtractTest(unittest.TestCase):
     def test_price_appraisal_chodu_and_deposit(self):
@@ -387,7 +418,11 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(j["code"], "not_cafe")
 
     def test_parse_cafe_general_link_without_cookie(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
+        """쿠키 없이 공개 API가 막혔을 때만 로그인 안내로 넘긴다."""
+        fake = _FakeResp(status_code=401, url="https://m.cafe.naver.com/real9990/46180")
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(
+            sim, "_get", return_value=fake
+        ), mock.patch.object(sim, "_resolve_cafe_id", return_value="26526004"):
             os.environ.pop("NAVER_NID_AUT", None)
             os.environ.pop("NAVER_NID_SES", None)
             os.environ.pop("NAVER_COOKIE", None)
@@ -398,6 +433,53 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(j["code"], "cafe_auth_required")
         self.assertIn("NAVER_NID_AUT", j["error"])
         self.assertIn("naver.me", j["error"])
+
+    def test_parse_cafe_general_link_public_without_cookie(self):
+        """일반 카페 주소도 쿠키 없이 공개 API로 먼저 읽는다(투미 카페 real9990)."""
+        first = _FakeResp(status_code=200, url="https://m.cafe.naver.com/real9990/46172")
+        api = _FakeResp(status_code=200, url="https://apis.naver.com/", json_data=PUBLIC_API_JSON)
+
+        def fake_get(_s, url, referer=None, timeout=None):
+            return api if "cafe-articleapi" in url else first
+
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(
+            sim, "_get", side_effect=fake_get
+        ), mock.patch.object(sim, "_resolve_cafe_id", return_value="26526004"):
+            os.environ.pop("NAVER_NID_AUT", None)
+            os.environ.pop("NAVER_NID_SES", None)
+            os.environ.pop("NAVER_COOKIE", None)
+            j = self.client.post(
+                "/api/parse-cafe", json={"url": "https://cafe.naver.com/real9990/46172"}
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(j["source"], "cafe")
+        self.assertEqual(j["cafe"]["via"], "public_api")
+        self.assertIn("사당15구역", j["cafe"]["title"])
+        self.assertEqual(j["state"]["price"], "7.5")
+
+    def test_parse_cafe_falls_back_to_cookie_when_blocked(self):
+        calls = []
+
+        def fake_fetch(ids, use_auth=True):
+            calls.append(use_auth)
+            if use_auth:
+                art = dict(FAKE_ARTICLE)
+                art["via"] = "login_cookie"
+                return art
+            raise sim.CafeError(sim.AUTH_EXPIRED_MSG, "login_required")
+
+        first = _FakeResp(status_code=200, url="https://m.cafe.naver.com/real9990/46180")
+        with mock.patch.dict(
+            os.environ, {"NAVER_NID_AUT": "a", "NAVER_NID_SES": "b"}, clear=False
+        ), mock.patch.object(sim, "_get", return_value=first), mock.patch.object(
+            sim, "_fetch_with_login", side_effect=fake_fetch
+        ):
+            j = self.client.post(
+                "/api/parse-cafe", json={"url": "https://cafe.naver.com/real9990/46180"}
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(calls, [False, True])
+        self.assertEqual(j["cafe"]["via"], "login_cookie")
 
     def test_parse_cafe_mocked_share_token(self):
         with mock.patch.object(sim, "fetch_article", return_value=dict(FAKE_ARTICLE)):

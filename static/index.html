@@ -1274,11 +1274,11 @@
       if (authed) {
         parts.push('네이버 카페 로그인 연결됨 · 일반 카페 주소도 읽을 수 있습니다.');
       } else {
-        parts.push('일반 카페 주소(cafe.naver.com/…)는 서버에 네이버 로그인 쿠키(NAVER_NID_AUT·NAVER_NID_SES)를 넣어야 열립니다. 공유 링크(naver.me/…)는 그대로 됩니다.');
+        parts.push('일반 카페 주소(cafe.naver.com/…)는 로그인 없이도 그대로 읽힙니다. 비공개 카페 글만 서버에 네이버 로그인 쿠키(NAVER_NID_AUT·NAVER_NID_SES)를 넣으면 열립니다.');
       }
       if (!h.ocr_configured) parts.push('사진 인식(OCR)은 서버 키 설정 후 켜집니다.');
       note.textContent = parts.join(' ');
-      note.className = 'af-note af-note-status ' + (authed ? 'ok' : 'warn');
+      note.className = 'af-note af-note-status ok';
       note.hidden = false;
     }).catch(function () {});
   }

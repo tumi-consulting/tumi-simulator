@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -527,14 +527,20 @@ def _fetch_by_share_token(ids):
     return art_parsed
 
 
-def _fetch_with_login(ids):
-    """저장한 네이버 로그인 쿠키로 조회. 여러 주소를 차례로 시도한다."""
-    s = _apply_auth(_session(UA_MOBILE))
+def _fetch_with_login(ids, use_auth=True):
+    """카페 글 조회. 여러 주소를 차례로 시도한다.
+
+    use_auth=False 면 로그인 쿠키 없이 공개 API 만 시도한다
+    (공개 카페 글은 쿠키 없이도 열린다).
+    """
+    sess = _apply_auth(_session(UA_MOBILE)) if use_auth else _session(UA_MOBILE)
+    via_api = "login_cookie" if use_auth else "public_api"
+    via_html = "login_cookie_html" if use_auth else "public_html"
     seen_login = False
     seen_notfound = False
 
     for api in _article_api_urls(ids):
-        r = _get(s, api, referer=ids["final_url"])
+        r = _get(sess, api, referer=ids["final_url"])
         if r.status_code == 401:
             seen_login = True
             continue
@@ -564,12 +570,12 @@ def _fetch_with_login(ids):
                     "article_id": str(result.get("articleId") or ids["article_id"]),
                     "cafe_slug": ids["slug"] or "",
                     "url": ids["final_url"],
-                    "via": "login_cookie",
+                    "via": via_api,
                 }
             )
             return art
 
-    pc = _apply_auth(_session(UA_PC))
+    pc = _apply_auth(_session(UA_PC)) if use_auth else _session(UA_PC)
     for url in _article_html_urls(ids):
         r = _get(pc, url, referer=ids["final_url"])
         if r.status_code in (401, 403):
@@ -588,7 +594,7 @@ def _fetch_with_login(ids):
                     "article_id": str(ids["article_id"]),
                     "cafe_slug": ids["slug"] or "",
                     "url": ids["final_url"],
-                    "via": "login_cookie_html",
+                    "via": via_html,
                 }
             )
             return art
@@ -624,12 +630,20 @@ def fetch_article(url):
     if ids["art"]:
         return _fetch_by_share_token(ids)
 
-    if not auth_available():
-        raise CafeError(AUTH_MISSING_MSG, "cafe_auth_required")
-
+    # 일반 카페 주소도 로그인 쿠키 없이 먼저 열어 본다(공개 카페는 그대로 열린다).
+    # 실제로 막힌 경우에만 로그인 쿠키로 다시 시도하고, 그것도 없으면 안내로 넘긴다.
     if not ids["cafe_id"] and ids["slug"]:
         ids["cafe_id"] = _resolve_cafe_id(ids["slug"])
-    return _fetch_with_login(ids)
+    try:
+        return _fetch_with_login(ids, use_auth=False)
+    except CafeError as e:
+        if e.code not in ("login_required", "blocked"):
+            raise
+        if auth_available():
+            return _fetch_with_login(ids, use_auth=True)
+        if e.code == "login_required":
+            raise CafeError(AUTH_MISSING_MSG, "cafe_auth_required")
+        raise
 
 
 # --------------------------------------------------------------------------
