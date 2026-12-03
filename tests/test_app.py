@@ -618,6 +618,101 @@ class VisionJsonTest(unittest.TestCase):
         self.assertEqual(j["vision_fallback"], "JSON 실패")
 
 
+class MoneyUnitTest(unittest.TestCase):
+    """사진의 금액 표기를 모델이 그대로 옮기면 Python이 결정론적으로 만원으로 환산한다."""
+
+    def test_raw_won_strings_are_divided_by_10000(self):
+        cases = {
+            "4,200,000,000": 420000,
+            "3,188,000,000": 318800,
+            "1,995,482,000": 199548.2,
+            "2,204,518,000": 220451.8,
+            "770,000,000": 77000,
+            "3,188,000,000원": 318800,
+            "4200000000": 420000,
+        }
+        for raw, want in cases.items():
+            self.assertAlmostEqual(sim._manwon(raw), want, places=4, msg=raw)
+
+    def test_small_numbers_stay_manwon(self):
+        self.assertEqual(sim._manwon("36,264"), 36264)
+        self.assertEqual(sim._manwon("36,264만원"), 36264)
+        self.assertEqual(sim._manwon("180,578"), 180578)
+        self.assertEqual(sim._manwon("180,578", "만원"), 180578)
+        self.assertEqual(sim._manwon(230000), 230000)
+
+    def test_eok_jo_and_man_strings(self):
+        self.assertEqual(sim._manwon("23억"), 230000)
+        self.assertEqual(sim._manwon("7억 7,000만원"), 77000)
+        self.assertEqual(sim._manwon("6억3000"), 63000)
+        self.assertEqual(sim._manwon("1조 2,000억"), 120000000)
+        self.assertEqual(sim._manwon("7.7억"), 77000)
+
+    def test_unit_hint_won_divides(self):
+        self.assertAlmostEqual(sim._manwon("420,000,000", "원"), 42000)
+        # 힌트가 없거나 '만원'이면 4~7자리는 그대로 만원 단위
+        self.assertEqual(sim._manwon("420,000", None), 420000)
+        self.assertEqual(sim._manwon("420,000", "만원"), 420000)
+
+    def test_prompt_asks_to_copy_text_not_divide(self):
+        self.assertIn("unitHint", sim.VISION_JSON_PROMPT)
+        self.assertIn("그대로 문자열", sim.VISION_JSON_PROMPT)
+        self.assertIn("암산", sim.VISION_JSON_PROMPT)
+        self.assertNotIn("→318800", sim.VISION_JSON_PROMPT)
+
+    def test_21994_table_raw_strings(self):
+        """한남5구역 21994 엑셀 표(원 단위) — 조합원분양가가 31억 8,800만으로 나와야 한다."""
+        obj = {
+            "districtName": "한남5구역",
+            "unitHint": "원",
+            "buyManwon": "4,200,000,000",
+            "depositManwon": "-",
+            "initialManwon": "2,200,000,000",
+            "loanManwon": "2,000,000,000",
+            "appraisalManwon": "1,995,482,000",
+            "ratioPct": None,
+            "unionPriceManwon": "3,188,000,000",
+            "rightsManwon": "1,995,482,000",
+            "newPriceManwon": None,
+            "notes": "21994 한남5구역 물건표",
+        }
+        parsed = sim.state_from_vision(obj)
+        st = parsed["state"]
+        self.assertEqual(st["price"], "42")
+        self.assertEqual(st["appraisal"], "19.9548")
+        self.assertEqual(st["unionPrice"], "31.88")
+        self.assertEqual(st["loan"], "20")
+        self.assertEqual(st["deposit"], "0")
+        self.assertEqual(parsed["labels"]["unionPrice"], "31.88억")
+        self.assertEqual(parsed["fields"]["unionPrice"]["raw"], "31.88억")
+        self.assertFalse(any("자릿수" in w for w in parsed["warnings"]))
+
+    def test_tenth_shift_is_corrected_with_warning(self):
+        """모델이 혹시 0을 하나 덜 떼고 3,188,000을 돌려줘도 10배 오류를 잡아낸다."""
+        obj = {
+            "districtName": "한남5구역",
+            "buyManwon": "4,200,000,000",
+            "appraisalManwon": "1,995,482,000",
+            "unionPriceManwon": "3,188,000",
+            "notes": "21994",
+        }
+        parsed = sim.state_from_vision(obj)
+        self.assertEqual(parsed["state"]["unionPrice"], "31.88")
+        self.assertTrue(any("자릿수" in w for w in parsed["warnings"]))
+
+    def test_implausible_price_kept_with_warning(self):
+        obj = {
+            "districtName": "한남5구역",
+            "buyManwon": "4,200,000,000",
+            "unionPriceManwon": "500,000,000,000",
+            "notes": "21994",
+        }
+        parsed = sim.state_from_vision(obj)
+        self.assertEqual(parsed["state"]["unionPrice"], "5000")
+        self.assertTrue(any("조합원분양가" in w for w in parsed["warnings"]))
+
+
+
 class DisclosureTest(unittest.TestCase):
     def test_real_block(self):
         d = sim.parse_disclosures(HANNAM_BODY)

@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.11.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -1908,8 +1908,13 @@ VISION_JSON_PROMPT = (
     "행을 건너뛰지 마라(감정가·지분비례율·조합원분양가·권리가·예상시세·보증금·대출금은 특히 빠지면 안 된다).\n"
     "2. 표에 '구분 | 예상 | 확정'처럼 열이 여럿이면 '예상' 열의 값을 쓴다. "
     "'확정' 열이 0만원·0%·빈칸이면 무시한다(0을 값으로 쓰지 않는다).\n"
-    "3. 금액(…Manwon)은 모두 만원 단위 정수로 환산한다. '23억'→230000, '7억 7,000만원'→77000, "
-    "'6억3000'→63000, '36,264만원'→36264. 사진에 '※ 금액단위: 만원'이 적혀 있으면 숫자 그대로 만원이다. "
+    "3. 금액(…Manwon) 칸에는 만원으로 바꾼 숫자를 쓰지 말고, 사진에 적힌 표기를 **그대로 문자열로** 옮긴다. "
+    "0을 떼거나 10,000으로 나누는 암산·계산은 절대 하지 마라(단위 환산은 서버가 한다). "
+    "예: '4,200,000,000'→\"4,200,000,000\", '3,188,000,000'→\"3,188,000,000\", '1,995,482,000'→\"1,995,482,000\", "
+    "'770,000,000'→\"770,000,000\", '23억'→\"23억\", '7억 7,000만원'→\"7억 7,000만원\", '6억3000'→\"6억3000\", "
+    "'36,264만원'→\"36,264만원\", '180,578'→\"180,578\". 쉼표·'억'·'만원'·'원'도 사진에 있는 그대로 둔다. "
+    "표 위에 '※ 금액단위: 만원' 같은 공통 단위가 적혀 있으면 unitHint에 \"만원\", 원 단위로 적혀 있으면 \"원\", "
+    "단위 표시가 없으면 null을 넣는다. "
     "초기투자금은 initialManwon, 권리가액은 rightsManwon에 넣는다.\n"
     "4. 보증금(전세금·임대)이 사진에 적혀 있으면 반드시 그 값을 depositManwon에 넣는다. "
     "'임대: -'·'보증금 없음'처럼 적혀 있으면 null이 아니라 0으로 넣는다. "
@@ -1925,7 +1930,7 @@ VISION_JSON_PROMPT = (
     "applyType은 '59타입'·'84A타입' 같은 조합원 분양 신청 타입이다.\n"
     "8. notes에는 어느 사진에서 무엇을 읽었는지 짧게 적는다.\n"
     "출력(JSON만, 설명·따옴표 감싸기·코드블록 없이):\n"
-    '{"districtName": null, "landAreaSqm": null, "exclusiveAreaSqm": null, "areaText": null, '
+    '{"districtName": null, "unitHint": null, "landAreaSqm": null, "exclusiveAreaSqm": null, "areaText": null, '
     '"buyManwon": null, "depositManwon": null, "initialManwon": null, "loanManwon": null, '
     '"appraisalManwon": null, "ratioPct": null, "unionPriceManwon": null, "rightsManwon": null, '
     '"applyType": null, "newPriceManwon": null, "notes": ""}'
@@ -1952,18 +1957,80 @@ def _num_or_none(value):
         return None
 
 
-def _manwon(value):
-    """금액을 만원 단위 숫자로 맞춘다(모델이 '7.7억'으로 돌려준 경우도 환산)."""
+# 만원 단위 값으로는 나올 수 없는 크기(10,000,000만원 = 1,000억원) — 원 단위 표기로 본다.
+_WON_UNIT_MIN = 10_000_000
+
+
+def _manwon(value, unit_hint=None):
+    """금액 표기를 만원 단위 숫자로 환산한다(환산은 전부 여기서, 모델에는 암산을 시키지 않는다).
+
+    - '23억'·'7억 7,000만원'·'1조 2,000억' → 억·조 표기를 그대로 환산
+    - '3,188,000,000'·'3,188,000,000원'처럼 큰 숫자나 '원'으로 끝나는 표기 → ÷ 10,000
+      (재개발 매물 금액은 만원 단위 10,000,000 = 1,000억원을 넘지 않으므로 그 이상은 원 단위 표기다)
+    - '36,264'·'180,578' 같은 4~7자리 숫자는 unitHint가 '원'일 때만 ÷ 10,000, 아니면 만원 단위 그대로
+    """
     if value is None or isinstance(value, bool):
         return None
     s = str(value).strip()
-    m = re.search(r"(\d+(?:\.\d+)?)\s*억(?:\s*(\d[\d,]*(?:\.\d+)?)\s*(?:만원|만)?)?", s)
+    if not s or s in ("-", "null", "None", "없음"):
+        return None
+    hint = str(unit_hint or "").strip()
+    if "조" in s:
+        n = 0.0
+        mj = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*조", s)
+        if mj:
+            n += float(mj.group(1).replace(",", "")) * 100000000.0  # 1조 = 1억×10,000
+        me = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*억(?:\s*(\d[\d,]*(?:\.\d+)?)\s*(?:만원|만)?)?", s)
+        if me:
+            n += float(me.group(1).replace(",", "")) * 10000.0
+            if me.group(2):
+                n += float(me.group(2).replace(",", ""))
+        if n:
+            return n
+    m = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*억(?:\s*(\d[\d,]*(?:\.\d+)?)\s*(?:만원|만)?)?", s)
     if m:
-        n = float(m.group(1)) * 10000.0
+        n = float(m.group(1).replace(",", "")) * 10000.0
         if m.group(2):
             n += float(m.group(2).replace(",", ""))
         return n
+    explicit_won = bool(re.search(r"원\s*$", s)) and not re.search(r"만\s*원\s*$", s)
     n = _num_or_none(value)
+    if n is None and explicit_won:
+        digits = re.sub(r"[^\d.]", "", s)
+        try:
+            n = float(digits) if digits else None
+        except ValueError:
+            n = None
+    if n is None:
+        return None
+    if explicit_won or n >= _WON_UNIT_MIN:
+        return n / 10000.0
+    if hint in ("원", "won", "krw") and n >= 1000000:
+        return n / 10000.0
+    return n
+
+
+def _tenth_guard(n, ref, label, warnings):
+    """자릿수(10배) 튐 안전장치 — 매매가의 5배를 넘는 감정가·분양가는 현실에 없다.
+
+    ÷10이 현실 범위(매매가의 0.05~3배)면 10배로 튄 값으로 보고 되돌리고, 아니면 경고만 남긴다.
+    """
+    if n is None or ref is None or ref <= 0:
+        return n
+    if n <= ref * 5:
+        return n
+    tenth = n / 10.0
+    ratio = round(n / ref)
+    if ref * 0.05 <= tenth <= ref * 3:
+        warnings.append(
+            "%s가 매매가의 %d배(%s)로 잡혀 자릿수(10배) 오류로 보입니다. %s으로 보정했어요. 사진의 표기를 확인해 주세요."
+            % (label, ratio, _label(n / 10000.0), _label(tenth / 10000.0))
+        )
+        return tenth
+    warnings.append(
+        "%s(%s)가 매매가(%s)의 %d배로 잡혔어요. 사진의 표기를 확인해 주세요."
+        % (label, _label(n / 10000.0), _label(ref / 10000.0), ratio)
+    )
     return n
 
 
@@ -2162,21 +2229,29 @@ def state_from_vision(obj):
         area_parts.append("전용 " + _sqm(excl))
     area = " / ".join(area_parts) or str(obj.get("areaText") or "").strip()
 
-    price = _manwon(obj.get("buyManwon"))
-    appr = _manwon(obj.get("appraisalManwon"))
-    initial = _manwon(obj.get("initialManwon"))
-    dep = _manwon(obj.get("depositManwon"))
-    loan = _manwon(obj.get("loanManwon"))
+    # 표의 공통 단위 힌트('만원'·'원'·null). 금액 환산은 _manwon이 결정론적으로 처리한다.
+    unit_hint = str(obj.get("unitHint") or obj.get("moneyUnit") or "").strip()
+
+    price = _manwon(obj.get("buyManwon"), unit_hint)
+    appr = _manwon(obj.get("appraisalManwon"), unit_hint)
+    initial = _manwon(obj.get("initialManwon"), unit_hint)
+    dep = _manwon(obj.get("depositManwon"), unit_hint)
+    loan = _manwon(obj.get("loanManwon"), unit_hint)
     # 표의 '임대 -'·'보증금 없음'은 빈칸이 아니라 0원이다. 근저당 '-'도 대출금 0.
     dep_raw_zero = _is_zero_marker(obj.get("depositManwon"))
     if dep_raw_zero:
         dep = 0
     if _is_zero_marker(obj.get("loanManwon")):
         loan = 0
-    union = _manwon(obj.get("unionPriceManwon"))
-    newp = _manwon(obj.get("newPriceManwon"))
-    rights = _manwon(obj.get("rightsManwon"))
+    union = _manwon(obj.get("unionPriceManwon"), unit_hint)
+    newp = _manwon(obj.get("newPriceManwon"), unit_hint)
+    rights = _manwon(obj.get("rightsManwon"), unit_hint)
     ratio_n = _num_or_none(obj.get("ratioPct"))
+
+    warnings = []
+    # 자릿수(10배) 안전장치 — 매매가 대비 5배를 넘으면 원 단위 환산 오류로 보고 확인/보정한다.
+    appr = _tenth_guard(appr, price, "감정가", warnings)
+    union = _tenth_guard(union, price, "조합원분양가", warnings)
 
     def to_eok(v):
         return None if v is None else round(v / 10000.0, 4)
@@ -2185,8 +2260,6 @@ def state_from_vision(obj):
     d_val, l_val, u_val = to_eok(dep), to_eok(loan), to_eok(union)
     n_val, r_val = to_eok(newp), to_eok(rights)
     ratio = _eok_str(ratio_n) if ratio_n else ""
-
-    warnings = []
 
     # 보증금은 적혀 있으면 그대로. '-·없음'은 0원으로 본다. 초기투자금이 있고
     # 보증금이 아예 없을 때만 역산하되, 대출금을 보증금으로 중복 계산하지 않는다.
