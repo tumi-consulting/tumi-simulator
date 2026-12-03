@@ -18,7 +18,7 @@ services:
       # NID_AUT/NID_SES 대신 쿠키 문자열 전체를 넣어도 됩니다.
       - key: NAVER_COOKIE
         sync: false
-      # 화면 사진 OCR — 둘 중 하나만 있으면 켜집니다.
+      # 물건 정보 사진 OCR — 둘 중 하나만 있으면 켜집니다.
       - key: OPENAI_API_KEY
         sync: false
       - key: GEMINI_API_KEY

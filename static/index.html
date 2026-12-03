@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>TUMI 재개발 매수 시뮬레이터</title>
 <meta name="robots" content="noindex, nofollow">
-<meta name="description" content="TUMI 재개발 매수 시뮬레이터 — 카페 매물 링크·매물 문구·화면 사진으로 초기투자금·추가분담금·총 매수원가·안전마진을 계산합니다.">
+<meta name="description" content="TUMI 재개발 매수 시뮬레이터 — 카페 매물 링크·물건 정보 문구·물건 정보 사진으로 초기투자금·추가분담금·총 매수원가·안전마진을 계산합니다.">
 <meta name="theme-color" content="#F8F7F4">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="TUMI 시뮬레이터">
@@ -105,6 +105,35 @@
   .af-link.af-ghost{ color:var(--ink-2); border-style:dashed; }
   .af-link[disabled]{ opacity:.62; }
   .af-actions-sub{ grid-template-columns:1fr; }
+
+  /* ---------- 물건 정보 사진 여러 장 ---------- */
+  .photo-pick{
+    margin-top:8px; padding:9px; border:1px dashed var(--line); border-radius:10px;
+    background:var(--surface);
+  }
+  .pp-head{ display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:7px; }
+  .pp-count{ font-size:11.5px; font-weight:800; color:var(--brand); }
+  .pp-tools{ display:flex; gap:6px; }
+  .pp-mini{
+    border:1px solid var(--line); background:var(--surface-2); color:var(--ink-2);
+    border-radius:7px; padding:4px 7px; font-size:10.5px; font-weight:700;
+  }
+  .pp-mini:active{ background:var(--surface-3); }
+  .pp-list{ display:flex; gap:8px; overflow-x:auto; padding-bottom:2px; }
+  .pp-item{ position:relative; flex:0 0 auto; width:64px; }
+  .pp-thumb{
+    width:64px; height:64px; border-radius:8px; object-fit:cover; display:block;
+    background:var(--surface-2); border:1px solid var(--line-2);
+  }
+  .pp-wait{ display:flex; align-items:center; justify-content:center; color:var(--ink-3); font-size:12px; }
+  .pp-name{ display:block; margin-top:3px; font-size:9.5px; color:var(--ink-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pp-del{
+    position:absolute; top:-5px; right:-5px; width:19px; height:19px; border-radius:50%;
+    border:1px solid var(--line); background:var(--surface); color:var(--ink-2); font-size:9.5px;
+    display:flex; align-items:center; justify-content:center; box-shadow:var(--shadow-sm);
+  }
+  .pp-send{ width:100%; margin-top:9px; font-size:12px; padding:9px 10px; }
+  .pp-send[disabled]{ opacity:.6; }
   .af-msg{
     margin:8px 1px 0; font-size:11.5px; font-weight:600; line-height:1.55;
     border-radius:9px; padding:8px 10px; white-space:pre-line; letter-spacing:-.005em;
@@ -435,11 +464,22 @@
         <button type="button" class="af-link" id="btnOpenPaste">📋 문구 붙여넣기</button>
       </div>
       <div class="af-actions af-actions-sub">
-        <button type="button" class="af-link af-ghost" id="btnPhoto">📷 SFA 화면 사진으로 채우기</button>
-        <input type="file" id="photoInput" accept="image/*" hidden>
+        <button type="button" class="af-link af-ghost" id="btnPhoto">📷 물건 정보 사진으로 채우기</button>
+        <input type="file" id="photoInput" accept="image/*" multiple hidden>
+      </div>
+      <div class="photo-pick" id="photoPick" hidden>
+        <div class="pp-head">
+          <span class="pp-count" id="ppCount">사진 0장</span>
+          <span class="pp-tools">
+            <button type="button" class="pp-mini" id="btnPhotoAdd">+ 사진 추가</button>
+            <button type="button" class="pp-mini" id="btnPhotoClear">비우기</button>
+          </span>
+        </div>
+        <div class="pp-list" id="ppList"></div>
+        <button type="button" class="btn btn-primary pp-send" id="btnPhotoSend">사진 0장 읽어서 채우기</button>
       </div>
       <div class="af-msg" id="afMsg" hidden></div>
-      <p class="af-note">카페 링크와 매물 문구는 서버가 직접 읽어 숫자를 뽑습니다. SFA 화면 사진은 인식(OCR)이 설정된 경우에만 동작합니다.</p>
+      <p class="af-note">카페 링크와 물건 정보 · 카톡 문구는 서버가 직접 읽어 숫자를 뽑습니다. 물건 정보 사진은 여러 장을 한 번에 올릴 수 있고, 인식(OCR)이 설정된 경우에만 동작합니다.</p>
       <p class="af-note af-note-status" id="authNote" hidden></p>
     </div>
 
@@ -602,8 +642,8 @@
 <button type="button" class="exit-capture" id="exitCapture">편집으로</button>
 
 <div class="copy-panel" id="pastePanel">
-  <div class="cp-head"><span>매물 문구 붙여넣기</span><button type="button" id="pasteClose">닫기</button></div>
-  <textarea id="pasteText" placeholder="SFA 매물 글이나 카톡 매물 문구를 통째로 붙여넣으세요.&#10;예) 마천2구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 감정 6억" aria-label="매물 문구"></textarea>
+  <div class="cp-head"><span>물건 정보 · 카톡 문구 붙여넣기</span><button type="button" id="pasteClose">닫기</button></div>
+  <textarea id="pasteText" placeholder="물건 정보 · 카톡 매물 문구를 통째로 붙여넣으세요.&#10;예) 마천2구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 감정 6억" aria-label="물건 정보 문구"></textarea>
   <div class="paste-actions">
     <button type="button" class="btn btn-primary" id="btnPasteFill">숫자 뽑아 채우기</button>
   </div>
@@ -1101,43 +1141,141 @@
     block.hidden = rows.length === 0;
   }
 
-  /* ================= 화면 사진(OCR) ================= */
+  /* ================= 물건 정보 사진(OCR) — 여러 장 ================= */
   var photoBusy = false;
+  var photoItems = [];      /* [{ id, name, dataUrl }] */
+  var MAX_PHOTOS = 6;
+  var photoSeq = 0;
+
   function initPhoto() {
     var btn = el('btnPhoto'), input = el('photoInput');
     if (!btn || !input) return;
     btn.addEventListener('click', function () { if (!photoBusy) input.click(); });
+    var add = el('btnPhotoAdd');
+    if (add) add.addEventListener('click', function () { if (!photoBusy) input.click(); });
+    var clr = el('btnPhotoClear');
+    if (clr) clr.addEventListener('click', function () {
+      if (photoBusy) return;
+      photoItems = [];
+      renderPhotoPick();
+      setMsg('afMsg', '', '');
+    });
+    var send = el('btnPhotoSend');
+    if (send) send.addEventListener('click', function () { sendPhotos(); });
     input.addEventListener('change', function () {
-      var f = input.files && input.files[0];
+      var picked = [];
+      if (input.files) {
+        for (var i = 0; i < input.files.length; i++) picked.push(input.files[i]);
+      }
       input.value = '';
-      if (f) sendPhoto(f);
+      addPhotos(picked);
     });
   }
-  function sendPhoto(file) {
+
+  function addPhotos(files) {
+    if (!files || !files.length || photoBusy) return;
+    var rejected = 0, overflow = 0;
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      if (!/^image\//.test(f.type || '')) { rejected++; continue; }
+      if (photoItems.length >= MAX_PHOTOS) { overflow++; continue; }
+      var holder = { id: 'p' + (++photoSeq), name: f.name || ('사진 ' + (photoItems.length + 1)), dataUrl: '' };
+      photoItems.push(holder);
+      loadPhotoFile(f, holder);
+    }
+    if (rejected && !overflow) {
+      setMsg('afMsg', 'err', '이미지 파일(JPG·PNG)만 올릴 수 있어요. (' + rejected + '장은 빠졌어요)');
+    } else if (overflow) {
+      setMsg('afMsg', 'err', '사진은 한 번에 ' + MAX_PHOTOS + '장까지만 올릴 수 있어요. (' + overflow + '장은 빠졌어요)');
+    } else {
+      setMsg('afMsg', '', '');
+    }
+    renderPhotoPick();
+  }
+
+  function loadPhotoFile(file, holder) {
+    compressImage(file).then(function (dataUrl) {
+      holder.dataUrl = dataUrl || '';
+      renderPhotoPick();
+    });
+  }
+
+  function removePhoto(id) {
     if (photoBusy) return;
-    if (!/^image\//.test(file.type || '')) {
-      setMsg('afMsg', 'err', '이미지 파일(JPG·PNG)만 올릴 수 있어요.');
+    photoItems = photoItems.filter(function (p) { return p.id !== id; });
+    renderPhotoPick();
+  }
+
+  function renderPhotoPick() {
+    var box = el('photoPick'), list = el('ppList'), count = el('ppCount'), send = el('btnPhotoSend');
+    if (!box || !list) return;
+    var ready = photoItems.filter(function (p) { return !!p.dataUrl; }).length;
+    box.hidden = photoItems.length === 0;
+    if (count) count.textContent = '사진 ' + photoItems.length + '장';
+    if (send) {
+      send.textContent = photoBusy
+        ? '⏳ 사진 ' + photoItems.length + '장 읽는 중…'
+        : '사진 ' + photoItems.length + '장 읽어서 채우기';
+      send.disabled = photoBusy || photoItems.length === 0 || ready !== photoItems.length;
+    }
+    list.innerHTML = '';
+    photoItems.forEach(function (p) {
+      var row = document.createElement('div');
+      row.className = 'pp-item';
+      if (p.dataUrl) {
+        var im = document.createElement('img');
+        im.className = 'pp-thumb';
+        im.alt = '';
+        im.src = p.dataUrl;
+        row.appendChild(im);
+      } else {
+        var ph = document.createElement('div');
+        ph.className = 'pp-thumb pp-wait';
+        ph.textContent = '…';
+        row.appendChild(ph);
+      }
+      var nm = document.createElement('span');
+      nm.className = 'pp-name';
+      nm.textContent = p.name;
+      row.appendChild(nm);
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'pp-del';
+      del.textContent = '✕';
+      del.setAttribute('aria-label', '이 사진 빼기');
+      del.addEventListener('click', function () { removePhoto(p.id); });
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+
+  function sendPhotos() {
+    if (photoBusy) return;
+    var items = photoItems.filter(function (p) { return !!p.dataUrl; });
+    if (!items.length) {
+      setMsg('afMsg', 'err', '먼저 물건 정보 사진을 골라 주세요.');
       return;
     }
     photoBusy = true;
     var btn = el('btnPhoto'), label = btn.textContent;
-    btn.textContent = '⏳ 사진 읽는 중…';
     btn.setAttribute('disabled', 'disabled');
-    setMsg('afMsg', 'load', '사진에서 글자를 읽는 중이에요…');
-    compressImage(file).then(function (dataUrl) {
-      return fetch('api/parse-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: dataUrl })
-      }).then(function (r) {
-        return r.json().catch(function () {
-          return { ok: false, error: '서버 응답을 읽지 못했어요 (' + r.status + ')' };
-        });
+    setMsg('afMsg', 'load', '사진 ' + items.length + '장에서 글자를 읽는 중이에요… 잠시 걸릴 수 있어요.');
+    renderPhotoPick();
+    fetch('api/parse-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: items.map(function (p) { return p.dataUrl; }) })
+    }).then(function (r) {
+      return r.json().catch(function () {
+        return { ok: false, error: '서버 응답을 읽지 못했어요 (' + r.status + ')' };
       });
     }).then(function (j) {
       if (j && j.ok) {
-        parseDone(j, 'afMsg');
-        toast('사진에서 숫자를 뽑았어요');
+        var n = (j.ocr && j.ocr.images) ? j.ocr.images : items.length;
+        if (parseDone(j, 'afMsg')) {
+          toast((n > 1 ? '사진 ' + n + '장에서 ' : '사진에서 ') + '숫자를 뽑았어요');
+          photoItems = [];
+        }
       } else {
         setMsg('afMsg', 'err', (j && j.error) || '사진을 읽지 못했어요.');
       }
@@ -1147,6 +1285,7 @@
       photoBusy = false;
       btn.textContent = label;
       btn.removeAttribute('disabled');
+      renderPhotoPick();
     });
   }
   function compressImage(file) {

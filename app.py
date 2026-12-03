@@ -5,8 +5,8 @@
 - `GET  /`                 : static/index.html 서빙
 - `GET  /api/health`       : 서버 상태(카페 로그인 쿠키·OCR 설정 여부)
 - `POST /api/parse-cafe`   : 네이버 카페 매물 글 → 제목·본문·필수고지정보 파싱
-- `POST /api/parse-text`   : SFA·카톡 매물 문구 파싱
-- `POST /api/parse-image`  : SFA 화면 사진 OCR(키 설정 시) → 같은 파서로 전달
+- `POST /api/parse-text`   : 물건 정보·카톡 매물 문구 파싱
+- `POST /api/parse-image`  : 물건 정보 사진(여러 장) OCR(키 설정 시) → 같은 파서로 전달
 
 카페 글 읽기 두 경로
 1) 공유 링크(`naver.me/…` 또는 `art=` 토큰이 붙은 주소) → 로그인 없이 조회
@@ -24,6 +24,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import requests
@@ -32,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -44,9 +45,11 @@ UA_PC = (
 TIMEOUT = (3.5, 6.0)
 OCR_TIMEOUT = (5.0, 45.0)
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_IMAGES = 8
+OCR_WORKERS = 4
 
 app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="/static")
-app.config["MAX_CONTENT_LENGTH"] = 14 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 28 * 1024 * 1024
 try:  # Flask 3
     app.json.ensure_ascii = False
 except Exception:  # pragma: no cover - 구버전 Flask
@@ -1299,8 +1302,8 @@ def extract(text, title=""):
 # --------------------------------------------------------------------------
 
 OCR_PROMPT = (
-    "이미지는 부동산 중개 매물 화면(중개 프로그램, 카카오톡, 네이버 카페) 캡처입니다. "
-    "화면에 보이는 글자와 숫자를 빠짐없이 그대로 옮겨 적으세요. "
+    "이미지는 부동산 중개 매물 화면(중개 프로그램, 카카오톡, 네이버 카페) 캡처나 "
+    "매물 정보를 찍은 사진입니다. 이미지에 보이는 글자와 숫자를 빠짐없이 그대로 옮겨 적으세요. "
     "라벨과 값을 같은 줄에 유지하고, 표 구조는 줄바꿈으로 살리세요. "
     "요약하거나 추측하지 말고, 보이지 않는 값은 쓰지 마세요. 텍스트만 출력하세요."
 )
@@ -1313,6 +1316,10 @@ class OcrError(Exception):
         self.code = code
 
 
+_TOO_LARGE_MSG = "사진 용량이 너무 커요(한 장 10MB 이하). 다시 찍거나 줄여 주세요."
+_IMAGE_TYPE_MSG = "이미지 파일이 아니에요(JPG·PNG)."
+
+
 def _split_data_url(value):
     m = re.match(r"^data:([\w./+-]+);base64,(.*)$", value or "", re.S | re.I)
     if m:
@@ -1320,33 +1327,92 @@ def _split_data_url(value):
     return None, re.sub(r"\s+", "", value or "")
 
 
-def _read_image_request():
-    """JSON(data URL/base64) 또는 multipart 파일 → (mime, base64)."""
-    mime, b64 = None, ""
-    if request.files:
-        f = request.files.get("image") or request.files.get("file")
-        if f is not None:
-            raw = f.read(MAX_IMAGE_BYTES + 1)
-            if len(raw) > MAX_IMAGE_BYTES:
-                raise OcrError("사진 용량이 너무 커요(10MB 이하). 다시 찍거나 줄여 주세요.", "image_too_large")
-            mime = f.mimetype or "image/jpeg"
-            b64 = base64.b64encode(raw).decode("ascii")
-    if not b64:
-        data = request.get_json(silent=True) or {}
-        value = data.get("image") or data.get("file") or data.get("data")
-        if not isinstance(value, str) or not value.strip():
-            raise OcrError("사진이 없어요. 매물 화면 사진을 첨부해 주세요.", "no_image")
-        mime, b64 = _split_data_url(value.strip())
-        if not mime:
-            mime = (data.get("mime") or "image/jpeg").strip()
+def _check_image(mime, b64):
+    """(mime, base64) 한 장 검증 → (mime, b64)."""
     if not b64:
         raise OcrError("사진을 읽지 못했어요. 다시 첨부해 주세요.", "no_image")
     approx = int(len(b64) * 3 / 4)
     if approx > MAX_IMAGE_BYTES:
-        raise OcrError("사진 용량이 너무 커요(10MB 이하). 다시 찍거나 줄여 주세요.", "image_too_large")
+        raise OcrError(_TOO_LARGE_MSG, "image_too_large")
+    mime = (mime or "image/jpeg").strip() or "image/jpeg"
     if not mime.startswith("image/"):
-        raise OcrError("이미지 파일이 아니에요(JPG·PNG).", "bad_image_type")
+        raise OcrError(_IMAGE_TYPE_MSG, "bad_image_type")
     return mime, b64
+
+
+def _image_from_value(value, mime_hint=None):
+    """data URL 또는 base64 문자열 → (mime, b64)."""
+    if not isinstance(value, str) or not value.strip():
+        raise OcrError("사진이 없어요. 물건 정보 사진을 첨부해 주세요.", "no_image")
+    mime, b64 = _split_data_url(value.strip())
+    return _check_image(mime or mime_hint or "image/jpeg", b64)
+
+
+def _image_from_file(f):
+    raw = f.read(MAX_IMAGE_BYTES + 1)
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise OcrError(_TOO_LARGE_MSG, "image_too_large")
+    if not raw:
+        raise OcrError("빈 파일이에요. 사진을 다시 골라 주세요.", "no_image")
+    return _check_image(f.mimetype or "image/jpeg", base64.b64encode(raw).decode("ascii"))
+
+
+def _read_images_request():
+    """요청 한 건에서 사진 여러 장을 꺼낸다. → [(mime, base64), ...]
+
+    지원하는 모양(모두 하위 호환):
+    - multipart: `images`(또는 `images[]`) 다중 파일, 예원의 `image`·`file` 한 장
+    - JSON: `{"images": [dataUrl, ...]}` · `{"images": [{"image": dataUrl}, ...]}`
+            · 기존 `{"image": dataUrl}` 한 장
+    """
+    images = []
+
+    if request.files:
+        for key in ("images", "images[]", "image", "file"):
+            for f in request.files.getlist(key):
+                if f is None:
+                    continue
+                images.append(_image_from_file(f))
+
+    if not images:
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            data = {}
+        hint = data.get("mime") or "image/jpeg"
+        raw = data.get("images")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raw = [raw]
+        if isinstance(raw, list):
+            values = raw
+        elif raw is not None:
+            values = [raw]
+        else:
+            values = []
+        single = data.get("image") or data.get("file") or data.get("data")
+        if single and not values:
+            values = [single]
+        for v in values:
+            if isinstance(v, dict):
+                hint = v.get("mime") or hint
+                v = v.get("image") or v.get("data") or v.get("dataUrl") or v.get("url") or ""
+            images.append(_image_from_value(v, hint))
+
+    if not images:
+        raise OcrError("사진이 없어요. 물건 정보 사진을 첨부해 주세요.", "no_image")
+    if len(images) > MAX_IMAGES:
+        raise OcrError(
+            "사진은 한 번에 %d장까지만 올릴 수 있어요. 나눠서 올려 주세요." % MAX_IMAGES,
+            "too_many_images",
+        )
+    return images
+
+
+def _read_image_request():
+    """한 장만 쓰는 예원 호출용(하위 호환)."""
+    return _read_images_request()[0]
 
 
 def _ocr_openai(mime, b64):
@@ -1440,10 +1506,48 @@ def run_ocr(provider, mime, b64):
     return _ocr_gemini(mime, b64)
 
 
+def run_ocr_many(provider, images):
+    """사진 여러 장 → (합친 텍스트, 모델명, 실패 목록).
+
+    여러 장을 순서대로 기다리면 화면이 너무 오래 멈추므로 작은 병렬(최대 OCR_WORKERS)로 돌리고,
+    일부 장이 실패해도 나머지에서 읽은 글자로 계속 진행한다.
+    """
+    if not images:
+        return "", "", []
+
+    def work(item):
+        idx, (mime, b64) = item
+        try:
+            text, model = run_ocr(provider, mime, b64)
+            return idx, (text or "").strip(), model, None
+        except OcrError as e:
+            return idx, "", "", e
+        except Exception as e:  # noqa: BLE001 — 한 장 실패가 전체를 막지 않게
+            return idx, "", "", OcrError("사진을 읽지 못했어요.(%s)" % type(e).__name__)
+
+    results = [None] * len(images)
+    workers = max(1, min(OCR_WORKERS, len(images)))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for res in ex.map(work, list(enumerate(images))):
+            results[res[0]] = res
+
+    texts, models, failures = [], [], []
+    for idx in range(len(images)):
+        _idx, text, model, err = results[idx] or (idx, "", "", None)
+        if err is not None:
+            failures.append((idx, err))
+            continue
+        if model:
+            models.append(model)
+        if text:
+            texts.append(text)
+    return "\n".join(texts), (models[0] if models else ""), failures
+
+
 OCR_MISSING_MSG = (
     "사진 자동 인식(OCR)이 아직 설정되지 않았어요. 서버 환경변수에 "
     "OPENAI_API_KEY 또는 GEMINI_API_KEY를 넣으면 켜집니다.\n"
-    "지금은 카페 링크나 매물 문구 붙여넣기로 채워 주세요."
+    "지금은 카페 링크나 물건 정보 · 카톡 문구 붙여넣기로 채워 주세요."
 )
 
 
@@ -1565,7 +1669,7 @@ def parse_image():
             429,
         )
     try:
-        mime, b64 = _read_image_request()
+        images = _read_images_request()
     except OcrError as e:
         return jsonify(ok=False, code=e.code, error=e.message)
 
@@ -1573,10 +1677,10 @@ def parse_image():
     if not provider:
         return jsonify(ok=False, code="ocr_not_configured", error=OCR_MISSING_MSG)
 
-    try:
-        text, model = run_ocr(provider, mime, b64)
-    except OcrError as e:
-        return jsonify(ok=False, code=e.code, error=e.message)
+    text, model, failures = run_ocr_many(provider, images)
+    if failures and len(failures) == len(images):
+        err = failures[0][1]
+        return jsonify(ok=False, code=err.code, error=err.message)
 
     if not text.strip():
         return jsonify(
@@ -1589,11 +1693,22 @@ def parse_image():
     title = lines[0][:120] if lines else ""
     parsed = extract(text, title)
     parsed["state"]["_source"] = "image"
+    if failures:
+        parsed["warnings"].append(
+            "사진 %d장 중 %d장에서는 글자를 읽지 못했어요. 빠짐없이 확인해 주세요."
+            % (len(images), len(failures))
+        )
     out = {
         "ok": True,
         "source": "image",
-        "ocr": {"provider": provider, "model": model, "chars": len(text)},
-        "ocr_text": text[:4000],
+        "ocr": {
+            "provider": provider,
+            "model": model,
+            "chars": len(text),
+            "images": len(images),
+            "failed": len(failures),
+        },
+        "ocr_text": text[:6000],
     }
     out.update(parsed)
     return jsonify(out)
@@ -1601,7 +1716,11 @@ def parse_image():
 
 @app.errorhandler(413)
 def too_large(_e):
-    return jsonify(ok=False, code="too_large", error="첨부가 너무 커요. 10MB 이하로 줄여 주세요."), 413
+    return jsonify(
+        ok=False,
+        code="too_large",
+        error="첨부가 너무 커요. 사진을 2~3장씩 나누거나 줄여서 올려 주세요.",
+    ), 413
 
 
 @app.before_request

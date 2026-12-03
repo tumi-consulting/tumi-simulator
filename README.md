@@ -3,8 +3,8 @@
 피클(Pickle) 없이 어디서나 돌아가는 웹사이트입니다. 대표님과 직원분들이 브라우저 주소(`https://…`)로 접속해 쓰고, 화면 구성·계산식·브랜드 톤은 기존 미니앱 `mini-apps/meeting-simulator/` 그대로입니다.
 
 - 카페 매물 링크(`naver.me/…` 공유 링크 또는 `cafe.naver.com/…` 주소)를 넣으면 제목·본문·**필수 고지정보**를 읽어 숫자를 채웁니다.
-- SFA·카톡 매물 문구를 붙여넣어도 같은 규칙으로 읽습니다.
-- SFA 화면 사진은 서버에 OCR 키(`OPENAI_API_KEY` 또는 `GEMINI_API_KEY`)가 있으면 읽습니다.
+- 물건 정보 · 카톡 매물 문구를 붙여넣어도 같은 규칙으로 읽습니다.
+- 물건 정보 사진은 서버에 OCR 키(`OPENAI_API_KEY` 또는 `GEMINI_API_KEY`)가 있으면 읽고, 여러 장을 한 번에 올려 글자를 합쳐서 읽습니다.
 - 계산 결과 카드는 캡처 모드·인쇄(PDF 저장)·카톡 요약 복사를 지원합니다.
 - 저장한 매물과 현재 조건은 각 브라우저의 `localStorage`에 남습니다(서버 저장 없음).
 
@@ -84,7 +84,7 @@ docker run -p 8000:8000 -e NAVER_NID_AUT=... -e NAVER_NID_SES=... tumi-simulator
 | GET | `/api/load` | 예전 미니앱 호환용 상태 확인 |
 | POST | `/api/parse-cafe` | `{"url": "..."}` → 제목·본문·필수고지정보·매물 수치 |
 | POST | `/api/parse-text` | `{"text": "..."}` → 매물 수치 |
-| POST | `/api/parse-image` | `{"image": "data:image/jpeg;base64,..."}` 또는 multipart `image` 파일 → OCR 후 매물 수치 |
+| POST | `/api/parse-image` | `{"images": ["data:image/jpeg;base64,...", ...]}`(또는 기존 `{"image": …}`, multipart `images` 다중 파일·`image` 한 장) → 사진별 OCR 글자를 합쳐 매물 수치 |
 
 카페 글 읽기 경로:
 
@@ -108,4 +108,5 @@ LIVE_TEST=1 python3 -m unittest tests.test_app.LiveNetworkTest -v
 - `APP_USERNAME`·`APP_PASSWORD`를 넣으면 사이트 전체에 기본 인증이 걸립니다. 검색 노출 방지를 위해 모든 응답에 `noindex` 헤더와 메타 태그가 붙습니다.
 - 서버에는 매물 데이터를 저장하지 않습니다. 저장은 각자 브라우저에만 남습니다.
 - OCR 키가 없으면 사진 기능만 "키 미설정" 안내를 냅니다. 링크·문구 채우기는 키 없이도 동작합니다.
+- 사진은 화면에서 한 번에 6장, 서버에서는 최대 8장(한 장 10MB)까지 받습니다. 화면은 보내기 전에 1600px·JPEG로 줄여 올립니다.
 - 문의: 투미재개발부동산중개법인 대표문의 02-2294-7777

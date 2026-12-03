@@ -10,6 +10,7 @@
 """
 
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -230,6 +231,19 @@ class RouteTest(unittest.TestCase):
         self.assertIn("api/parse-image", html)
         self.assertEqual(r.headers.get("X-Robots-Tag"), "noindex, nofollow")
 
+    def test_index_photo_label_and_multiple_input(self):
+        """화면 표기는 '물건 정보 사진', 파일 입력은 여러 장 선택(multiple)."""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn("SFA", html)
+        self.assertIn("물건 정보 사진", html)
+        self.assertIn("물건 정보 · 카톡 문구", html)
+        m = re.search(r'<input[^>]*id="photoInput"[^>]*>', html)
+        self.assertIsNotNone(m)
+        self.assertIn("multiple", m.group(0))
+        self.assertIn("type=\"file\"", m.group(0))
+        # 사진 여러 장을 한 번에 보내는 자리(images 배열)
+        self.assertIn("images: items.map", html)
+
     def test_parse_text(self):
         j = self.client.post("/api/parse-text", json={"text": Macheon_TEXT}).get_json()
         self.assertTrue(j["ok"])
@@ -333,8 +347,139 @@ class RouteTest(unittest.TestCase):
         self.assertTrue(j["ok"])
         self.assertEqual(j["state"]["price"], "7.5")
         self.assertEqual(j["ocr"]["provider"], "gemini")
+        self.assertEqual(j["ocr"]["images"], 1)
         self.assertEqual(run.call_args[0][0], "gemini")
         self.assertEqual(run.call_args[0][1], "image/png")
+
+
+IMG1_TEXT = "마천2구역 84㎡ 단독주택 매매\n매매 7.5억"
+IMG2_TEXT = "초투 6.8억 / 감정 6억 / 비례율 101.26%"
+
+
+def _fake_ocr_by_content(b64):
+    """base64 내용으로 어떤 사진인지 구분해 가짜 OCR 결과를 준다(병렬 실행 순서 무관)."""
+    if "AAAA" in b64:
+        return IMG1_TEXT, "gpt-4o-mini"
+    return IMG2_TEXT, "gpt-4o-mini"
+
+
+class MultiImageTest(unittest.TestCase):
+    def setUp(self):
+        self.client = sim.app.test_client()
+
+    def test_json_images_array_merged(self):
+        calls = []
+
+        def fake(provider, mime, b64):
+            calls.append(mime)
+            return _fake_ocr_by_content(b64)
+
+        with mock.patch.object(sim, "ocr_provider", return_value="openai"), mock.patch.object(
+            sim, "run_ocr", side_effect=fake
+        ):
+            j = self.client.post(
+                "/api/parse-image",
+                json={"images": ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]},
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(j["ocr"]["images"], 2)
+        self.assertEqual(j["ocr"]["failed"], 0)
+        self.assertEqual(j["state"]["price"], "7.5")
+        self.assertEqual(j["state"]["appraisal"], "6")
+        self.assertEqual(j["state"]["deposit"], "0.7")
+        self.assertEqual(j["state"]["ratio"], "101.26")
+        self.assertIn("마천2구역", j["state"]["name"])
+        self.assertIn("초투 6.8억", j["ocr_text"])
+
+    def test_json_images_accepts_objects_and_single_mime(self):
+        with mock.patch.object(sim, "ocr_provider", return_value="openai"), mock.patch.object(
+            sim, "run_ocr", side_effect=lambda p, m, b: _fake_ocr_by_content(b) if "AAAA" in b else (IMG2_TEXT, "gpt-4o-mini")
+        ):
+            j = self.client.post(
+                "/api/parse-image",
+                json={"images": [{"image": "data:image/jpeg;base64,AAAA"}, {"data": "BBBB", "mime": "image/jpeg"}]},
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(j["ocr"]["images"], 2)
+        self.assertEqual(j["state"]["price"], "7.5")
+
+    def test_multipart_multiple_files(self):
+        import io as _io
+
+        data = {
+            "images": [
+                (_io.BytesIO(b"\x89PNG\r\n\x1a\n one"), "page1.png"),
+                (_io.BytesIO(b"\x89PNG\r\n\x1a\n two"), "page2.png"),
+                (_io.BytesIO(b"\x89PNG\r\n\x1a\n three"), "page3.png"),
+            ]
+        }
+        seen = []
+
+        def fake(provider, mime, b64):
+            seen.append(mime)
+            return (IMG1_TEXT, "gemini-2.5-flash") if len(seen) == 1 else (IMG2_TEXT, "gemini-2.5-flash")
+
+        with mock.patch.object(sim, "ocr_provider", return_value="gemini"), mock.patch.object(
+            sim, "run_ocr", side_effect=fake
+        ):
+            j = self.client.post(
+                "/api/parse-image", data=data, content_type="multipart/form-data"
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(j["ocr"]["images"], 3)
+        self.assertEqual(j["ocr"]["provider"], "gemini")
+        self.assertEqual(j["state"]["price"], "7.5")
+
+    def test_too_many_images_rejected(self):
+        values = ["data:image/png;base64,AAAA"] * (sim.MAX_IMAGES + 1)
+        j = self.client.post("/api/parse-image", json={"images": values}).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "too_many_images")
+
+    def test_partial_failure_keeps_successful_pages(self):
+        def fake(provider, mime, b64):
+            if "AAAA" in b64:
+                raise sim.OcrError("사진 인식이 오래 걸려 중단했어요.", "ocr_timeout")
+            return IMG2_TEXT, "gpt-4o-mini"
+
+        with mock.patch.object(sim, "ocr_provider", return_value="openai"), mock.patch.object(
+            sim, "run_ocr", side_effect=fake
+        ):
+            j = self.client.post(
+                "/api/parse-image",
+                json={"images": ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]},
+            ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(j["ocr"]["failed"], 1)
+        self.assertTrue(any("2장 중 1장" in w for w in j["warnings"]))
+
+    def test_all_failed_returns_error(self):
+        def fake(provider, mime, b64):
+            raise sim.OcrError("이미지 인식 서버에 연결하지 못했어요.", "ocr_network")
+
+        with mock.patch.object(sim, "ocr_provider", return_value="openai"), mock.patch.object(
+            sim, "run_ocr", side_effect=fake
+        ):
+            j = self.client.post(
+                "/api/parse-image",
+                json={"images": ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]},
+            ).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "ocr_network")
+
+    def test_images_array_empty_is_no_image(self):
+        j = self.client.post("/api/parse-image", json={"images": []}).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "no_image")
+
+    def test_non_image_value_rejected(self):
+        j = self.client.post(
+            "/api/parse-image", json={"images": ["data:text/plain;base64,AAAA"]}
+        ).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "bad_image_type")
 
 
 class LiveNetworkTest(unittest.TestCase):
