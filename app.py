@@ -2072,6 +2072,11 @@ def state_from_vision(obj):
     name = str(obj.get("districtName") or "").strip()
     if not name:
         name = find_zone(notes)
+    else:
+        # '성북2구역 재개발'처럼 사업 종류가 붙어 오면 구역명만 남긴다(카드·목록 표기 통일).
+        short = re.sub(r"\s*(?:재개발|재건축|정비사업)\s*$", "", name).strip()
+        if short:
+            name = short
 
     land = _num_or_none(obj.get("landAreaSqm"))
     excl = _num_or_none(obj.get("exclusiveAreaSqm"))

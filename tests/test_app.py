@@ -513,6 +513,13 @@ class VisionJsonTest(unittest.TestCase):
         self.assertTrue(sim._vision_blank({"districtName": None, "buyManwon": None}))
         self.assertFalse(sim._vision_blank({"buyManwon": 230000}))
 
+    def test_vision_district_name_drops_business_kind(self):
+        obj = dict(self.VISION_OBJ)
+        obj["districtName"] = "성북2구역 재개발"
+        self.assertEqual(sim.state_from_vision(obj)["state"]["name"], "성북2구역")
+        obj["districtName"] = "마천3구역"
+        self.assertEqual(sim.state_from_vision(obj)["state"]["name"], "마천3구역")
+
     def test_parse_image_uses_one_vision_call_for_all_photos(self):
         body = {
             "candidates": [
