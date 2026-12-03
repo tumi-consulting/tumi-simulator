@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -947,6 +947,37 @@ def _part_to_eok(numstr, unit):
 
 _BARE_BAD = re.compile(r"(?:세대|가구|평형|평|㎡|m²|년|월|일|층|%|억|만|조|원)")
 
+# 표에 '※ 금액단위: 만원'처럼 공통 단위가 적힌 캡처에서는 '36,264'·'110,000'처럼
+# 단위 없이 적힌 숫자도 만원 금액이다.
+_MAN_UNIT_CONTEXT = re.compile(r"(?:금액\s*)?단위\s*[:：]?\s*만\s*원")
+_BARE_AMT = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,7}(?:\.\d+)?)(?![\d.,])")
+_BARE_TAIL_BAD = re.compile(
+    r"[ \t]*(?:%|㎡|m²|평|세대|가구|년|월|일|층|호|번|개|명|대|억|만|조|원)"
+)
+
+
+def has_man_unit_context(text):
+    """'※ 금액단위: 만원' 같은 공통 단위 표기가 있는지."""
+    return bool(text and _MAN_UNIT_CONTEXT.search(text))
+
+
+def _bare_amount(text, start, end, used=None):
+    """단위 표기가 없는 숫자를 만원 금액으로 읽는다(공통 단위 표기가 있을 때만).
+
+    뒤에 %·㎡·평·세대·년 같은 단위가 붙은 숫자는 금액이 아니므로 읽지 않는다.
+    """
+    for m in _BARE_AMT.finditer(text, start, end):
+        if used and m.start() in used:
+            continue
+        if _BARE_TAIL_BAD.match(text, m.end()):
+            continue
+        try:
+            n = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        return {"eok": round(n / 10000.0, 4), "raw": m.group(1), "at": m.start()}
+    return None
+
 
 def _bare_man(text, pos):
     """'6억3000'의 3000처럼 단위 없이 붙은 1~4자리 숫자를 만원으로 환산한다.
@@ -964,17 +995,26 @@ def _bare_man(text, pos):
     return float(num.replace(",", "")) / 10000.0, m.end()
 
 
-def read_money(text, start, window=28, used=None):
+def read_money(text, start, window=28, used=None, man=False):
     """start 뒤 첫 금액을 읽는다. '7억 5,000만'처럼 이어지는 표기도 합산한다.
 
     used 에 담긴 위치의 금액은 이미 다른 항목이 가져간 값이라 건너뛰고 그 뒤 금액을 읽는다
     (매물 표의 '매매가 / 초기투자금 / 6억3000 / 4억8900' 같은 열 배치 대응).
+    man=True 면 단위 없는 숫자도 만원으로 읽는다('※ 금액단위: 만원' 표 대응).
     """
-    m = _PART.search(text, start, start + window)
+    end = start + window
+    m = _PART.search(text, start, end)
     for _ in range(3):
         if not m or not used or m.start() not in used:
             break
         m = _PART.search(text, m.end(), m.end() + window)
+    bare = None
+    if man:
+        bare = _bare_amount(text, start, end, used)
+        if m and bare and bare["at"] >= m.start():
+            bare = None  # 같은 자리라면 '만원'이 붙은 표기를 우선한다
+        if bare:
+            return bare
     if not m:
         return None
     total = _part_to_eok(m.group(1), m.group(2))
@@ -1009,10 +1049,10 @@ def read_money(text, start, window=28, used=None):
     return {"eok": round(total, 4), "raw": raw.strip(), "at": m.start()}
 
 
-def find_kw_money(text, patterns, window=28, used=None):
+def find_kw_money(text, patterns, window=28, used=None, man=False):
     for pat in patterns:
         for m in re.finditer(pat, text):
-            got = read_money(text, m.end(), window, used=used)
+            got = read_money(text, m.end(), window, used=used, man=man)
             if got:
                 got["keyword"] = m.group(0)
                 got["kw_at"] = m.start()
@@ -1097,11 +1137,18 @@ KW = {
     "appraisal": [r"감정평가액", r"감정평가", r"감정가", r"감정가액", r"감정"],
     "chodu": [r"초기투자금", r"초기투자비", r"초투금", r"초투"],
     "deposit": [r"기보증금", r"임대보증금", r"전세보증금", r"보증금", r"전세"],
-    "union": [r"조합원\s*분양가", r"조합원가", r"분양가", r"분담금"],
-    "new": [r"신축\s*시세", r"입주권\s*시세", r"예상\s*시세", r"프리미엄"],
+    "union": [r"조합원\s*분양가", r"조합\s*분양가", r"조합원가", r"분양가", r"분담금"],
+    "new": [
+        r"준공\s*후\s*(?:예상\s*)?(?:신축\s*)?시세",
+        r"예상\s*시세",
+        r"신축\s*시세",
+        r"입주권\s*시세",
+        r"프리미엄",
+    ],
+    "rights": [r"권리가액", r"권리가"],
 }
 
-RATIO_KW = [r"추정\s*비례율", r"비례율"]
+RATIO_KW = [r"추정\s*비례율", r"지분\s*비례율", r"비례율"]
 
 
 def _eok_str(v):
@@ -1134,21 +1181,27 @@ def extract(text, title=""):
 
     disc = parse_disclosures(body)
 
-    price = find_kw_money(body, KW["price"])
+    # '※ 금액단위: 만원' 표 캡처는 단위 없는 숫자도 만원 금액으로 읽는다.
+    man = has_man_unit_context(body)
+
+    price = find_kw_money(body, KW["price"], man=man)
     used = {price["at"]} if price else set()
-    appraisal = find_kw_money(body, KW["appraisal"], used=used)
+    appraisal = find_kw_money(body, KW["appraisal"], used=used, man=man)
     if appraisal:
         used.add(appraisal["at"])
-    chodu = find_kw_money(body, KW["chodu"], used=used)
+    chodu = find_kw_money(body, KW["chodu"], used=used, man=man)
     if chodu:
         used.add(chodu["at"])
-    dep_explicit = find_kw_money(body, KW["deposit"], used=used)
+    dep_explicit = find_kw_money(body, KW["deposit"], used=used, man=man)
     if dep_explicit:
         used.add(dep_explicit["at"])
-    union = find_kw_money(body, KW["union"], used=used)
+    union = find_kw_money(body, KW["union"], used=used, man=man)
     if union:
         used.add(union["at"])
-    newp = find_kw_money(body, KW["new"], used=used)
+    newp = find_kw_money(body, KW["new"], used=used, man=man)
+    if newp:
+        used.add(newp["at"])
+    rights_kw = find_kw_money(body, KW["rights"], used=used, man=man)
     ratio = find_kw_pct(body, RATIO_KW)
 
     warnings = []
@@ -1159,6 +1212,7 @@ def extract(text, title=""):
     d_val = dep_explicit["eok"] if dep_explicit else None
     u_val = union["eok"] if union else None
     n_val = newp["eok"] if newp else None
+    r_val = rights_kw["eok"] if rights_kw else None
 
     # 필수고지정보 블록에만 적힌 숫자 보충
     if disc.get("found"):
@@ -1249,7 +1303,19 @@ def extract(text, title=""):
         name = (zone + " " + kind).strip() if zone else kind
 
     ratio_out = ratio if ratio else "100"
-    if not ratio:
+    rights_mode = "ratio"
+    rights_out = ""
+    if ratio:
+        pass
+    elif r_val is not None and a_val:
+        # 비례율이 표에 없고 권리가액이 있으면 권리가액 기준으로 역산한다.
+        ratio_out = ""
+        rights_mode = "direct"
+        rights_out = _eok_str(r_val)
+        warnings.append(
+            "비례율 대신 권리가액(%s)으로 계산해요. 실제 고시 비례율로 확인해 주세요." % _label(r_val)
+        )
+    else:
         warnings.append("비례율이 없어 100%로 넣었어요. 현장에서 실제 고시로 바꿔 주세요.")
     if p_val is None:
         warnings.append("매매가를 찾지 못했어요. 직접 넣어 주세요.")
@@ -1271,6 +1337,7 @@ def extract(text, title=""):
         },
         "unionPrice": {"value": _eok_str(u_val), "raw": (union or {}).get("raw", "")},
         "newPrice": {"value": _eok_str(n_val), "raw": (newp or {}).get("raw", "")},
+        "rights": {"value": _eok_str(r_val), "raw": (rights_kw or {}).get("raw", "")},
     }
 
     state = {
@@ -1280,8 +1347,8 @@ def extract(text, title=""):
         "deposit": fields["deposit"]["value"],
         "appraisal": fields["appraisal"]["value"],
         "ratio": ratio_out,
-        "rightsMode": "ratio",
-        "rights": "",
+        "rightsMode": rights_mode,
+        "rights": rights_out,
         "unionPrice": fields["unionPrice"]["value"],
         "newPrice": fields["newPrice"]["value"],
         "chips": None,
@@ -1295,6 +1362,7 @@ def extract(text, title=""):
         "deposit": _label(deposit),
         "unionPrice": _label(u_val),
         "newPrice": _label(n_val),
+        "rights": _label(r_val),
     }
     eok = {
         "price": p_val,
@@ -1303,6 +1371,7 @@ def extract(text, title=""):
         "deposit": deposit,
         "unionPrice": u_val,
         "newPrice": n_val,
+        "rights": r_val,
     }
 
     summary_parts = [x for x in [name, area] if x]
@@ -1312,10 +1381,12 @@ def extract(text, title=""):
         summary_parts.append("감정가 " + labels["appraisal"])
     if labels["chodu"]:
         summary_parts.append("초투 " + labels["chodu"])
-    if labels["deposit"]:
+    if labels["deposit"] and deposit:
         summary_parts.append("기보증금 " + labels["deposit"])
     if labels["unionPrice"]:
         summary_parts.append("분양가 " + labels["unionPrice"])
+    if labels["newPrice"]:
+        summary_parts.append("예상시세 " + labels["newPrice"])
 
     filled = [
         k
@@ -1348,6 +1419,10 @@ OCR_PROMPT = (
     "이미지는 부동산 중개 매물 화면(중개 프로그램, 카카오톡, 네이버 카페) 캡처나 "
     "매물 정보를 찍은 사진입니다. 이미지에 보이는 글자와 숫자를 빠짐없이 그대로 옮겨 적으세요. "
     "라벨과 값을 같은 줄에 유지하고, 표 구조는 줄바꿈으로 살리세요. "
+    "표 위에 '※ 금액단위: 만원'처럼 공통 단위가 적혀 있으면 각 행을 '항목명: 36,264만원'처럼 "
+    "숫자 뒤에 그 단위를 붙여 적으세요. '구분 | 예상 | 확정'처럼 열이 둘 이상이면 "
+    "첫 번째 열(예상)의 값을 씁니다. 예) '감정가: 36,264만원', '조합분양가: 110,000만원', "
+    "'예상시세: 250,000만원', '보증금: 0만원', '지분비례율: 100%'. "
     "요약하거나 추측하지 말고, 보이지 않는 값은 쓰지 마세요. 텍스트만 출력하세요."
 )
 

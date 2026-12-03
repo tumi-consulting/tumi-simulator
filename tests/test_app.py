@@ -44,6 +44,42 @@ HANNAM_BODY = """
 
 Macheon_TEXT = """마천2구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 감정 6억 / 비례율 101.26%"""
 
+# 성북2구역 매물 사진(2026-12-03) OCR 결과와 같은 모양.
+# 표 위에 '※ 금액단위: 만원'이 있고, 구분|예상|확정 세 열이라 숫자에 단위가 붙지 않는다.
+SUNGBUK_TABLE_TEXT = """물건상세정보
+매매가 대지지분 전용면적
+62,000만원 76.00㎡ 23.14㎡
+대표사업명
+성북2구역 재개발
+※ 금액단위: 만원
+구분 예상 확정
+투자정보 초기투자금 62,000 62,000
+실투자금 62,000 62,000
+매매가 62,000 62,000
+보증금 0 0
+대출금 0 0
+총투자금 총매가 135,736 62,000
+감정가 36,264 36,264
+지분비례율 100% 0%
+조합분양가 110,000 0
+권리가 36,264 0
+예상추가분담금 73,736 0
+프리미엄 25,736 62,000
+수 익\t예상시세\t250,000\t0
+안전마진\t114,264\t0"""
+
+# OCR 프롬프트가 단위를 붙여 돌려준 경우.
+SUNGBUK_TABLE_UNIT_TEXT = """성북2구역 재개발
+매매가: 62,000만원
+※ 금액단위: 만원
+초기투자금: 62,000만원
+보증금: 0만원
+감정가: 36,264만원
+지분비례율: 100%
+조합분양가: 110,000만원
+권리가: 36,264만원
+예상시세: 250,000만원"""
+
 FAKE_ARTICLE = {
     "title": "[단독주택/매매] ★급매★ 한남5구역 46평 매매42억/초투22억",
     "content_html": "<p>" + HANNAM_BODY.replace("\n", "<br>") + "</p>",
@@ -95,6 +131,50 @@ class ExtractTest(unittest.TestCase):
         parsed = sim.extract(body, "사당15구역")
         self.assertEqual(parsed["state"]["price"], "6.3")
         self.assertEqual(parsed["state"]["deposit"], "1.41")
+
+    def test_sungbuk2_table_manwon_units(self):
+        """성북2구역 표(※ 금액단위: 만원) 사진 회귀 — 단위 없는 숫자를 만원으로 읽는다."""
+        parsed = sim.extract(SUNGBUK_TABLE_TEXT, "물건상세정보")
+        st = parsed["state"]
+        self.assertEqual(st["price"], "6.2")  # 62,000만원
+        self.assertEqual(st["appraisal"], "3.6264")  # 36,264만원
+        self.assertEqual(st["ratio"], "100")  # 지분비례율 100%
+        self.assertEqual(st["unionPrice"], "11")  # 조합분양가 110,000만원
+        self.assertEqual(st["newPrice"], "25")  # 예상시세 250,000만원
+        self.assertEqual(st["deposit"], "0")  # 보증금 0 / 매매가-초투 0
+        self.assertIn("성북2구역", st["name"])
+        self.assertEqual(parsed["eok"]["rights"], 3.6264)  # 권리가 36,264만원
+        self.assertEqual(st["rightsMode"], "ratio")  # 비례율이 있으면 자동 계산 우선
+        self.assertFalse(any("감정" in w for w in parsed["warnings"]))
+        self.assertFalse(any("비례율" in w for w in parsed["warnings"]))
+
+    def test_sungbuk2_table_with_unit_suffix_from_ocr_prompt(self):
+        parsed = sim.extract(SUNGBUK_TABLE_UNIT_TEXT, "성북2구역")
+        st = parsed["state"]
+        self.assertEqual(st["price"], "6.2")
+        self.assertEqual(st["appraisal"], "3.6264")
+        self.assertEqual(st["ratio"], "100")
+        self.assertEqual(st["unionPrice"], "11")
+        self.assertEqual(st["newPrice"], "25")
+
+    def test_man_unit_context_only_with_table_note(self):
+        # '금액단위: 만원' 표기가 있어야 단위 없는 숫자를 만원으로 읽는다.
+        self.assertTrue(sim.has_man_unit_context("※ 금액단위: 만원\n감정가 36,264"))
+        self.assertTrue(sim.has_man_unit_context("단위:만원"))
+        self.assertFalse(sim.has_man_unit_context("감정가 36,264 36,264"))
+        self.assertIsNone(sim.read_money("감정가 36,264 36,264", 4))
+        got = sim.read_money("감정가 36,264 36,264", 4, man=True)
+        self.assertAlmostEqual(got["eok"], 3.6264, places=4)
+        # 뒤에 %·㎡·평·세대가 붙은 숫자는 금액이 아니다.
+        self.assertIsNone(sim.read_money("감정가 100% 0%", 4, man=True))
+        self.assertIsNone(sim.read_money("감정가 76.00㎡", 4, man=True))
+        self.assertIsNone(sim.read_money("비례율 120세대", 4, man=True))
+
+    def test_rights_falls_back_to_direct_when_ratio_missing(self):
+        body = "성북2구역\n※ 금액단위: 만원\n감정가 36,264\n권리가 36,264\n매매가 62,000"
+        parsed = sim.extract(body, "성북2구역")
+        self.assertEqual(parsed["state"]["rightsMode"], "direct")
+        self.assertEqual(parsed["state"]["rights"], "3.6264")
 
     def test_title_only_two_numbers(self):
         parsed = sim.extract("한남5구역 46평 매매42억/초투22억", "한남5구역 46평 매매42억/초투22억")
@@ -262,6 +342,14 @@ class RouteTest(unittest.TestCase):
         self.assertIn("type=\"file\"", m.group(0))
         # 사진 여러 장을 한 번에 보내는 자리(images 배열)
         self.assertIn("images: items.map", html)
+
+    def test_index_preset_section_removed(self):
+        """'빠른 프리셋' 카드 영역은 화면에서 완전히 뺐다."""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn("빠른 프리셋", html)
+        self.assertNotIn("presetRow", html)
+        self.assertNotIn("상도15구역", html)
+        self.assertNotIn("성수1지구", html)
 
     def test_parse_text(self):
         j = self.client.post("/api/parse-text", json={"text": Macheon_TEXT}).get_json()

@@ -175,19 +175,6 @@
   .block-head h2{ font-size:13px; font-weight:700; color:var(--ink-2); letter-spacing:.02em; }
   .block-hint{ font-size:11.5px; color:var(--ink-3); }
 
-  /* ---------- presets ---------- */
-  .preset-row{ display:flex; gap:8px; overflow-x:auto; padding:1px 1px 4px; scrollbar-width:none; }
-  .preset-row::-webkit-scrollbar{ display:none; }
-  .preset{
-    flex:0 0 auto; text-align:left; border:1px solid var(--line); background:var(--surface);
-    border-radius:12px; padding:9px 11px; display:flex; flex-direction:column; gap:1px;
-    box-shadow:var(--shadow-sm); min-width:104px; transition:border-color .15s, background .15s;
-  }
-  .preset .p-name{ font-size:13px; font-weight:700; color:var(--ink); white-space:nowrap; }
-  .preset .p-tag{ font-size:11px; color:var(--ink-3); white-space:nowrap; }
-  .preset.on{ border-color:var(--brand-line); background:var(--brand-soft); }
-  .preset.on .p-name{ color:var(--brand); }
-
   /* ---------- form ---------- */
   .field{ margin-bottom:13px; }
   .field:last-child{ margin-bottom:0; }
@@ -489,11 +476,6 @@
     </div>
 
     <div class="block">
-      <div class="block-head"><h2>빠른 프리셋</h2><span class="block-hint">탭하면 조건이 채워집니다</span></div>
-      <div class="preset-row" id="presetRow"></div>
-    </div>
-
-    <div class="block">
       <div class="block-head"><h2>물건</h2></div>
       <div class="field">
         <label class="flabel" for="f-name">구역 · 물건 메모</label>
@@ -674,32 +656,6 @@
     { l: '84㎡ 12억', v: '12', a: '84㎡' }
   ];
 
-  /* ================= 프리셋 =================
-     수치는 2026-11 공개 자료·상담 예시 기준. 미팅에서 실제 조건으로 바로 수정해 쓴다. */
-  var PRESETS = [
-    {
-      id: 'macheon2', name: '마천2구역', tag: '초투 6.8억',
-      memo: '마천2구역 단독주택', area: '',
-      price: '7.5', appraisal: '2.27', ratio: '101.26', deposit: '0.7',
-      unionPrice: '12', newPrice: '',
-      chips: [{ l: '84㎡ 12억', v: '12', a: '84㎡' }, { l: '59㎡ 9억', v: '9', a: '59㎡' }]
-    },
-    {
-      id: 'sangdo15', name: '상도15구역', tag: '초투 5.5억',
-      memo: '상도15구역 다세대', area: '84㎡',
-      price: '7.0', appraisal: '3.0', ratio: '112.56', deposit: '1.5',
-      unionPrice: '13.3', newPrice: '19.5',
-      chips: [{ l: '84㎡ 13.3억', v: '13.3', a: '84㎡' }, { l: '59㎡ 10.1억', v: '10.1', a: '59㎡' }]
-    },
-    {
-      id: 'seongsu1', name: '성수1지구', tag: '고급형 · 34평',
-      memo: '성수1지구 (고급형)', area: '34평',
-      price: '20.5', appraisal: '14.0', ratio: '106.96', deposit: '0.3',
-      unionPrice: '22.4', newPrice: '32',
-      chips: [{ l: '34평 22.4억', v: '22.4', a: '34평' }, { l: '25평 15.5억', v: '15.5', a: '25평' }]
-    }
-  ];
-
   /* ================= 숫자 파싱/표기 ================= */
   function parseAmount(raw, opts) {
     opts = opts || {};
@@ -871,11 +827,6 @@
       d.chips = ch.length ? ch : null;
     }
 
-    if (o.presetId) {
-      for (var p = 0; p < PRESETS.length; p++) {
-        if (PRESETS[p].id === o.presetId) { d.presetId = o.presetId; break; }
-      }
-    }
     return d;
   }
 
@@ -1003,7 +954,6 @@
     state = normalizeState(next);
     fillInputs();
     renderUnionChips();
-    renderPresets();
     render();
     saveCurrent();
     if (j.disclosures) saveNotices(j.disclosures);
@@ -1333,16 +1283,6 @@
     }).catch(function () {});
   }
 
-  /* ================= 렌더: 프리셋 ================= */
-  function renderPresets() {
-    var html = PRESETS.map(function (p) {
-      return '<button type="button" class="preset' + (state.presetId === p.id ? ' on' : '') + '" data-id="' + p.id + '">' +
-        '<span class="p-name">' + esc(p.name) + '</span>' +
-        '<span class="p-tag">' + esc(p.tag) + '</span></button>';
-    }).join('');
-    el('presetRow').innerHTML = html;
-  }
-
   /* ================= 렌더: 분양가 칩 ================= */
   function renderUnionChips() {
     var chips = (state.chips && state.chips.length) ? state.chips : DEFAULT_CHIPS;
@@ -1501,7 +1441,7 @@
     if (state._source || state._filledAt || state._note) {
       delete state._source; delete state._filledAt; delete state._note;
     }
-    if (state.presetId) { state.presetId = null; renderPresets(); }
+    if (state.presetId) { state.presetId = null; }
     updateAfStatus();
   }
 
@@ -1515,19 +1455,8 @@
     state = normalizeState(next);
     fillInputs();
     renderUnionChips();
-    renderPresets();
     render();
     scheduleSave();
-  }
-
-  function applyPreset(p) {
-    applyState({
-      name: p.memo, area: p.area, price: p.price, appraisal: p.appraisal, ratio: p.ratio,
-      deposit: p.deposit, unionPrice: p.unionPrice, newPrice: p.newPrice || '',
-      rightsMode: 'ratio', rights: '',
-      chips: p.chips, presetId: p.id
-    });
-    toast(p.name + ' 조건을 불러왔어요');
   }
 
   /* ================= 저장/불러오기 ================= */
@@ -1774,16 +1703,6 @@
       onChange();
     });
 
-    /* 프리셋 */
-    el('presetRow').addEventListener('click', function (ev) {
-      var b = ev.target.closest ? ev.target.closest('.preset') : null;
-      if (!b) return;
-      var id = b.getAttribute('data-id');
-      for (var i = 0; i < PRESETS.length; i++) {
-        if (PRESETS[i].id === id) { applyPreset(PRESETS[i]); return; }
-      }
-    });
-
     /* 저장 목록 */
     el('savedList').addEventListener('click', function (ev) {
       var b = ev.target.closest ? ev.target.closest('[data-act]') : null;
@@ -1861,7 +1780,6 @@
         state = next;
         fillInputs();
         renderUnionChips();
-        renderPresets();
         render();
         toast('다른 탭에서 조건이 바뀌어 새로 불러왔어요', 2600);
       } catch (e) {}
@@ -1874,19 +1792,11 @@
   /* ================= 시작 ================= */
   function init() {
     dateStr = todayStr();
-    renderPresets();
     if (!loadCurrent()) {
-      state = Object.assign(blankState(), {
-        name: PRESETS[0].memo, area: PRESETS[0].area,
-        price: PRESETS[0].price, appraisal: PRESETS[0].appraisal, ratio: PRESETS[0].ratio,
-        deposit: PRESETS[0].deposit, unionPrice: PRESETS[0].unionPrice,
-        newPrice: PRESETS[0].newPrice || '',
-        chips: PRESETS[0].chips, presetId: PRESETS[0].id
-      });
+      state = blankState();
     }
     fillInputs();
     renderUnionChips();
-    renderPresets();
     render();
     renderSaved();
     loadCafeUrl();
