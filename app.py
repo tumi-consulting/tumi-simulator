@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.12.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -1174,6 +1174,105 @@ def find_prop_type(*texts):
     return "", ""
 
 
+# --------------------------------------------------------------------------
+# 물건 종류(단독주택·다가구·다세대·무허가·상가주택·근린생활시설·토지 등)
+# 화면·카드·카톡 요약에는 아래 표준 표기만 쓴다(예: '단독' → '단독주택', '빌라' → '다세대').
+# --------------------------------------------------------------------------
+_PROP_TYPE_CANON = {
+    "단독": "단독주택",
+    "단독주택": "단독주택",
+    "단독주택지": "단독주택",
+    "다가구": "다가구",
+    "다가구주택": "다가구",
+    "다세대": "다세대",
+    "다세대주택": "다세대",
+    "빌라": "다세대",
+    "빌라주택": "다세대",
+    "연립": "연립",
+    "연립주택": "연립",
+    "아파트": "아파트",
+    "상가주택": "상가주택",
+    "근생": "근린생활시설",
+    "근린생활시설": "근린생활시설",
+    "근린상가": "근린생활시설",
+    "무허가": "무허가",
+    "무허가주택": "무허가",
+    "무허가건물": "무허가",
+    "무허가건축물": "무허가",
+    "토지": "토지",
+    "나대지": "토지",
+    "임야": "토지",
+}
+# 표준 표기 목록에 없어도 그대로 쓸 만한 종류
+_PROP_TYPE_EXTRA = ("오피스텔", "상가", "다중주택", "공장", "창고", "주택")
+
+# 본문·사진 글자에서 찾는 순서(위가 우선). 여러 종류가 섞여 있으면 앞의 것을 쓴다.
+_PROP_TYPE_RULES = (
+    # '무허가 단독주택'처럼 건물 종류가 함께 적혀도 무허가를 먼저 보여준다(분담금 판단에 직결).
+    ("무허가", re.compile(r"무허가")),
+    ("상가주택", re.compile(r"상가\s*주택")),
+    ("근린생활시설", re.compile(r"근린\s*생활\s*시설|근생")),
+    ("다세대", re.compile(r"다세대|빌라")),
+    ("다가구", re.compile(r"다가구")),
+    # '단독'만으로는 '단독 진행·단독 매물'과 구분되지 않아 '단독주택'으로만 잡는다.
+    ("단독주택", re.compile(r"단독\s*주택")),
+    ("연립", re.compile(r"연립\s*주택|연립")),
+    ("토지", re.compile(r"나대지|임야|토지\s*(?:매매|급매|물건)")),
+    # '아파트'는 '인근 아파트 시세'처럼 종류가 아닌 문장에 흔해 본문 자동 검출에서 뺀다.
+    # 괄호 표기([아파트/매매])·물건종류 라벨·직접 입력으로만 들어온다.
+)
+
+# '물건종류: 다가구주택' — 사진 표·매물 프로그램 화면에 라벨로 적힌 종류
+_PROP_LABEL_RE = re.compile(
+    r"(?:물건\s*종류|건물\s*종류|물건\s*용도|건축\s*용도|물건\s*유형)\s*[:：]\s*([^\n/|]{1,24})"
+)
+
+
+def normalize_prop_type(value):
+    """물건 종류 표기를 표준 표기로 맞춘다(모르는 표기는 버린다)."""
+    s = re.sub(r"[\s\[\]\(\)\{\}<>\"'·ㆍ,]+", "", str(value or ""))
+    if not s or s in ("-", "없음", "null", "None", "미정", "해당없음", "해당없슴", "N/A", "na"):
+        return ""
+    if s in _PROP_TYPE_CANON:
+        return _PROP_TYPE_CANON[s]
+    for canon, pat in _PROP_TYPE_RULES:
+        if pat.search(s):
+            return canon
+    if "아파트" in s:
+        return "아파트"
+    for extra in _PROP_TYPE_EXTRA:
+        if extra in s:
+            return extra
+    return ""
+
+
+def find_prop_type_label(*texts):
+    """'물건종류: 다가구주택'처럼 라벨로 적힌 종류를 읽는다."""
+    for t in texts:
+        if not t:
+            continue
+        m = _PROP_LABEL_RE.search(t)
+        if not m:
+            continue
+        # 값 뒤에 다른 라벨이 붙어 오면('다가구주택 물건상태: 공개') 그 앞까지만 쓴다.
+        val = re.split(r"\s+[가-힣]{2,6}\s*[:：]", m.group(1))[0]
+        got = normalize_prop_type(val)
+        if got:
+            return got
+    return ""
+
+
+def detect_property_type(*texts):
+    """본문·사진 글자에서 물건 종류를 찾는다(라벨 표기가 없을 때만 쓴다)."""
+    blob = "\n".join([str(t) for t in texts if t])
+    if not blob:
+        return ""
+    for canon, pat in _PROP_TYPE_RULES:
+        if pat.search(blob):
+            return canon
+    return ""
+
+
 _AREA_UNIT = r"(㎡|m²|m2|제곱미터|평)"
 _AREA_VALUE_RE = re.compile(r"(\d{1,4}(?:\.\d+)?)\s*" + _AREA_UNIT, re.I)
 _AREA_LABEL_RE = re.compile(
@@ -1491,14 +1590,19 @@ def extract(text, title=""):
         kind = disc["map"]["property_type"]
     if not trade and disc.get("map", {}).get("trade_type"):
         trade = disc["map"]["trade_type"]
+    # 물건 종류 — 괄호 표기([단독주택/매매])·필수고지정보 → 라벨(물건종류:) → 본문 자동 검출 순
+    prop_type = normalize_prop_type(kind)
+    if not prop_type:
+        prop_type = find_prop_type_label(head, body)
+    if not prop_type:
+        prop_type = detect_property_type(head, body)
     area = find_area("\n".join([x for x in [head, body] if x]))
     apply_type = find_apply_type(head, body)
     if not area and disc.get("map", {}).get("exclusive_area"):
         area = disc["map"]["exclusive_area"]
 
-    name = zone
-    if kind and kind not in zone:
-        name = (zone + " " + kind).strip() if zone else kind
+    # 종류는 카드 부제·카톡 요약에 따로 나오므로 구역명(state.name)에 붙이지 않는다.
+    name = zone or prop_type
 
     ratio_out = ratio if ratio else "100"
     rights_mode = "ratio"
@@ -1525,8 +1629,9 @@ def extract(text, title=""):
         warnings.append("평형을 찾지 못했어요.")
 
     fields = {
-        "name": {"value": name, "raw": zone or kind},
+        "name": {"value": name, "raw": zone or prop_type},
         "area": {"value": area, "raw": area},
+        "propertyType": {"value": prop_type, "raw": kind or prop_type},
         "price": {"value": _eok_str(p_val), "raw": (price or {}).get("raw", "")},
         "appraisal": {"value": _eok_str(a_val), "raw": (appraisal or {}).get("raw", "")},
         "ratio": {"value": ratio_out, "raw": ratio or ""},
@@ -1550,6 +1655,7 @@ def extract(text, title=""):
     state = {
         "name": name,
         "area": area,
+        "propertyType": prop_type,
         "applyType": apply_type,
         "price": fields["price"]["value"],
         "deposit": fields["deposit"]["value"],
@@ -1586,7 +1692,7 @@ def extract(text, title=""):
         "rights": r_val,
     }
 
-    summary_parts = [x for x in [name, area] if x]
+    summary_parts = [x for x in [name, prop_type if prop_type != name else "", area] if x]
     if apply_type:
         summary_parts.append("신청 " + apply_type)
     if labels["price"]:
@@ -1617,7 +1723,8 @@ def extract(text, title=""):
         "eok": eok,
         "labels": labels,
         "summary": " · ".join(summary_parts),
-        "property_type": kind,
+        "propertyType": prop_type,
+        "property_type": prop_type,
         "trade_type": trade,
         "filled": filled,
         "missing": missing,
@@ -1643,6 +1750,7 @@ OCR_PROMPT = (
     "'보증금: …', '대출금: …'처럼 각각의 줄에 그대로 적으세요. "
     "표는 행을 하나도 건너뛰지 말고 감정가·지분비례율·조합원분양가·권리가·예상시세·보증금·대출금까지 "
     "'항목명: 값'으로 모두 적으세요. '확정' 열이 0만원·0%·비어 있으면 그 열은 쓰지 마세요. "
+    "물건 종류(단독주택·다가구·다세대·상가주택·근린생활시설·무허가 등)가 적혀 있으면 '물건종류: 다세대'처럼 라벨째 적으세요. "
     "'0㎡'처럼 비어 있는 면적 칸은 그대로 적되, 값이 있는 다른 줄과 섞지 마세요. "
     "요약하거나 추측하지 말고, 보이지 않는 값은 쓰지 마세요. 텍스트만 출력하세요."
 )
@@ -1928,9 +2036,14 @@ VISION_JSON_PROMPT = (
     "'총전자산평가액'·'권리가액'·'권리가' 칸은 권리가액(rightsManwon)이다.\n"
     "7. districtName은 구역·매물명이다('마천3구역', '성북2구역', '사당15구역' 등). '○○ 투자 포인트' 같은 화면 제목·배너 문구는 구역명이 아니다(그런 것만 보이면 null). "
     "applyType은 '59타입'·'84A타입' 같은 조합원 분양 신청 타입이다.\n"
-    "8. notes에는 어느 사진에서 무엇을 읽었는지 짧게 적는다.\n"
+    "8. propertyType은 물건 종류다. 사진에 '물건종류'·'건물종류'·'용도' 칸이나 제목에 적혀 있으면 아래 표준 표기 중 하나로 넣는다: "
+    "단독주택, 다가구, 다세대, 연립, 아파트, 상가주택, 근린생활시설, 무허가, 오피스텔, 상가, 토지. "
+    "'단독'→단독주택, '다세대주택'·'빌라'→다세대, '다가구주택'→다가구, '무허가주택'·'무허가건물'→무허가, '근생'→근린생활시설처럼 바꾼다. "
+    "'무허가'와 다른 종류가 함께 적혀 있으면 무허가를 쓴다. 단, '인근 아파트 시세'처럼 다른 물건을 빗대어 쓴 말은 물건 종류가 아니다. "
+    "확실하지 않으면 null로 둔다.\n"
+    "9. notes에는 어느 사진에서 무엇을 읽었는지 짧게 적는다.\n"
     "출력(JSON만, 설명·따옴표 감싸기·코드블록 없이):\n"
-    '{"districtName": null, "unitHint": null, "landAreaSqm": null, "exclusiveAreaSqm": null, "areaText": null, '
+    '{"districtName": null, "propertyType": null, "unitHint": null, "landAreaSqm": null, "exclusiveAreaSqm": null, "areaText": null, '
     '"buyManwon": null, "depositManwon": null, "initialManwon": null, "loanManwon": null, '
     '"appraisalManwon": null, "ratioPct": null, "unionPriceManwon": null, "rightsManwon": null, '
     '"applyType": null, "newPriceManwon": null, "notes": ""}'
@@ -2222,6 +2335,12 @@ def state_from_vision(obj):
 
     land = _num_or_none(obj.get("landAreaSqm"))
     excl = _num_or_none(obj.get("exclusiveAreaSqm"))
+    # 물건 종류 — 모델이 propertyType으로 준 값 → 라벨 표기 → notes 글자 순
+    prop_type = normalize_prop_type(obj.get("propertyType") or obj.get("property_type"))
+    if not prop_type:
+        prop_type = find_prop_type_label(notes, str(obj.get("areaText") or ""))
+    if not prop_type:
+        prop_type = detect_property_type(notes, str(obj.get("areaText") or ""))
     area_parts = []
     if land:
         area_parts.append("대지 " + _sqm(land))
@@ -2314,6 +2433,7 @@ def state_from_vision(obj):
     fields = {
         "name": {"value": name, "raw": name},
         "area": {"value": area, "raw": area},
+        "propertyType": {"value": prop_type, "raw": prop_type},
         "price": {"value": _eok_str(p_val), "raw": _raw_manwon(price)},
         "appraisal": {"value": _eok_str(a_val), "raw": _raw_manwon(appr)},
         "ratio": {"value": ratio_out, "raw": ratio},
@@ -2330,6 +2450,7 @@ def state_from_vision(obj):
     state = {
         "name": name,
         "area": area,
+        "propertyType": prop_type,
         "applyType": apply_type,
         "price": fields["price"]["value"],
         "deposit": fields["deposit"]["value"],
@@ -2356,7 +2477,7 @@ def state_from_vision(obj):
         "rights": _label(r_val),
     }
 
-    summary_parts = [x for x in [name, area] if x]
+    summary_parts = [x for x in [name, prop_type if prop_type != name else "", area] if x]
     if apply_type:
         summary_parts.append("신청 " + apply_type)
     if labels["price"]:
@@ -2396,7 +2517,8 @@ def state_from_vision(obj):
         },
         "labels": labels,
         "summary": " · ".join(summary_parts),
-        "property_type": "",
+        "propertyType": prop_type,
+        "property_type": prop_type,
         "trade_type": "",
         "filled": filled,
         "missing": missing,

@@ -413,6 +413,61 @@ class ExtractTest(unittest.TestCase):
         self.assertFalse(any("초기투자금" in w for w in parsed["warnings"]))
 
 
+class PropertyTypeTest(unittest.TestCase):
+    """물건 종류(propertyType) — 표기 정규화·자동 검출·화면 전달."""
+
+    def test_aliases_are_normalized(self):
+        cases = [
+            ("단독", "단독주택"),
+            ("단독주택", "단독주택"),
+            ("다세대주택", "다세대"),
+            ("빌라", "다세대"),
+            ("다가구주택", "다가구"),
+            ("무허가주택", "무허가"),
+            ("근생", "근린생활시설"),
+            ("상가주택", "상가주택"),
+            ("아파트", "아파트"),
+            (" 나대지 ", "토지"),
+            ("[단독]", "단독주택"),
+            ("", ""),
+            (None, ""),
+            ("재개발", ""),
+        ]
+        for raw, want in cases:
+            self.assertEqual(sim.normalize_prop_type(raw), want, raw)
+
+    def test_detect_from_text_avoids_false_hits(self):
+        self.assertEqual(sim.detect_property_type("사당15구역 6.3억 엘베있는 다세대"), "다세대")
+        self.assertEqual(sim.detect_property_type("무허가 단독주택 매매 42억"), "무허가")
+        self.assertEqual(sim.detect_property_type("마천3구역 근생 1층"), "근린생활시설")
+        # '단독 진행·단독 매물'은 종류가 아니고, '인근 아파트 시세'도 물건 종류가 아니다.
+        self.assertEqual(sim.detect_property_type("단독 진행 급매 / 매매 8억"), "")
+        self.assertEqual(sim.detect_property_type("인근 아파트 시세 30억 / 매매 8억"), "")
+
+    def test_bracket_type_and_name_without_type(self):
+        parsed = sim.extract(HANNAM_BODY, "한남5구역 46평")
+        self.assertEqual(parsed["propertyType"], "단독주택")
+        self.assertEqual(parsed["property_type"], "단독주택")
+        self.assertEqual(parsed["state"]["propertyType"], "단독주택")
+        self.assertEqual(parsed["fields"]["propertyType"]["value"], "단독주택")
+        # 종류는 카드 부제로 따로 나오므로 구역명에 붙이지 않는다.
+        self.assertEqual(parsed["state"]["name"], "한남5구역")
+
+    def test_label_line_type(self):
+        text = "물건번호: 27450 물건종류: 다가구주택 물건상태: 공개·확정 거래구분: 매매\n매매가: 230,000만원"
+        parsed = sim.extract(text, "")
+        self.assertEqual(parsed["propertyType"], "다가구")
+
+    def test_vision_property_type(self):
+        obj = {"districtName": "사당15구역", "propertyType": "단독", "notes": "21959 사당15 물건표"}
+        self.assertEqual(sim.state_from_vision(obj)["state"]["propertyType"], "단독주택")
+        obj2 = {"districtName": "사당15구역", "notes": "21959 사당15 엘베있는 다세대"}
+        parsed2 = sim.state_from_vision(obj2)
+        self.assertEqual(parsed2["propertyType"], "다세대")
+        self.assertEqual(parsed2["state"]["propertyType"], "다세대")
+        self.assertIn("propertyType", sim.VISION_JSON_PROMPT)
+
+
 class Macheon3OcrTest(unittest.TestCase):
     """마천3구역 모니터 사진 3장(2026-12-03) — 라이브 OCR 결과 그대로.
 
@@ -942,6 +997,29 @@ class RouteTest(unittest.TestCase):
         self.assertIn("var p = (price !== null && rights !== null) ? price - rights : null;", html)
         self.assertIn("function openRatioAsk", html)
         self.assertIn("function ratioNeedsAsk", html)
+
+    def test_index_property_type_field_and_chips(self):
+        """물건 종류 입력칸·1탭 칩이 있고, 카드 부제·카톡 요약 맨 앞에 붙는다."""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="f-prop-type"', html)
+        self.assertIn('placeholder="예) 단독주택"', html)
+        self.assertIn('id="propTypeChips"', html)
+        for t in ("단독주택", "다가구", "다세대", "무허가", "상가주택", "아파트"):
+            self.assertIn("'" + t + "'", html)
+        self.assertIn("function renderPropTypeChips", html)
+        # 카드(DOM·Canvas PNG)는 cardSubText 한 곳에서, 카톡 요약은 같은 순서로
+        self.assertIn("if (prop) parts.push(prop);", html)
+        self.assertIn("var specHead = [propTxt, areaTxt]", html)
+        self.assertIn("'propertyType'", html)  # localStorage·저장 매물에 함께 남는다
+
+    def test_parse_text_returns_property_type(self):
+        j = self.client.post(
+            "/api/parse-text",
+            json={"text": "[단독주택/매매] 한남5구역 46평 매매42억 감정20억 초투22억"},
+        ).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["propertyType"], "단독주택")
+        self.assertEqual(j["state"]["propertyType"], "단독주택")
 
     def test_parse_text_returns_loan(self):
         j = self.client.post(

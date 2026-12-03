@@ -542,6 +542,11 @@
     <div class="block">
       <div class="block-head"><h2>물건</h2></div>
       <div class="field">
+        <label class="flabel" for="f-prop-type">물건 종류</label>
+        <input class="input" id="f-prop-type" type="text" placeholder="예) 단독주택" autocomplete="off" maxlength="20">
+        <div class="chips" id="propTypeChips"></div>
+      </div>
+      <div class="field">
         <label class="flabel" for="f-name">구역 · 물건 메모</label>
         <input class="input" id="f-name" type="text" placeholder="예) 마천2구역 단독주택" autocomplete="off">
       </div>
@@ -781,6 +786,8 @@
     { l: '84㎡ 12억', v: '12', a: '84타입' }
   ];
   var APPLY_TYPES = ['59타입', '84타입', '114타입'];
+  /* 물건 종류 1탭 칩 — 서버가 채운 값도 여기에 켜진다. 같은 칩을 다시 누르면 비운다. */
+  var PROP_TYPES = ['단독주택', '다가구', '다세대', '무허가', '상가주택', '아파트'];
 
   /* ================= 숫자 파싱/표기 ================= */
   function parseAmount(raw, opts) {
@@ -905,7 +912,7 @@
   /* ================= 상태 ================= */
   function blankState() {
     return {
-      name: '', area: '', applyType: '', price: '', deposit: '', loan: '', appraisal: '', ratio: '100',
+      name: '', propertyType: '', area: '', applyType: '', price: '', deposit: '', loan: '', appraisal: '', ratio: '100',
       originalRatio: '',
       rightsMode: 'ratio', rights: '', unionPrice: '',
       newPrice: '', chips: null, presetId: null, deductMode: 'deposit'
@@ -916,10 +923,13 @@
      localStorage에 남아 있던 값이나 바깥에서 넘어온 JSON이
      숫자·부분 객체·별칭 키여도 화면이 깨지지 않게 표준 모양으로 맞춘다. */
   var STR_FIELDS = [
-    'name', 'area', 'applyType', 'price', 'deposit', 'loan', 'appraisal', 'ratio', 'originalRatio', 'rights',
+    'name', 'propertyType', 'area', 'applyType', 'price', 'deposit', 'loan', 'appraisal', 'ratio', 'originalRatio', 'rights',
     'unionPrice', 'newPrice', '_source', '_filledAt', '_note'
   ];
-  var ALIAS = { memo: 'name', title: 'name', union: 'unionPrice', new: 'newPrice', rightsValue: 'rights', loanAmount: 'loan' };
+  var ALIAS = {
+    memo: 'name', title: 'name', union: 'unionPrice', new: 'newPrice', rightsValue: 'rights', loanAmount: 'loan',
+    propType: 'propertyType', property_type: 'propertyType', buildingType: 'propertyType'
+  };
 
   function sstr(v) { return (v === null || v === undefined) ? '' : String(v); }
 
@@ -948,7 +958,7 @@
     for (var i = 0; i < STR_FIELDS.length; i++) {
       var k = STR_FIELDS[i];
       if (Object.prototype.hasOwnProperty.call(o, k)) {
-        var cap = (k === 'name' || k === 'area') ? 120 : 200;
+        var cap = (k === 'name' || k === 'area') ? 120 : (k === 'propertyType' ? 20 : 200);
         d[k] = sstr(o[k]).slice(0, cap);
       }
     }
@@ -1531,6 +1541,16 @@
     el('unionChips').innerHTML = html;
   }
 
+  /* ================= 렌더: 물건 종류 칩 ================= */
+  function renderPropTypeChips() {
+    var box = el('propTypeChips');
+    if (!box) return;
+    var cur = (state.propertyType || '').trim();
+    box.innerHTML = PROP_TYPES.map(function (t) {
+      return '<button type="button" class="chip' + (cur === t ? ' on' : '') + '" data-p="' + esc(t) + '">' + esc(t) + '</button>';
+    }).join('');
+  }
+
   /* ================= 렌더: 신청 타입 ================= */
   function renderApplyTypeChips() {
     var box = el('applyTypeChips');
@@ -1600,6 +1620,8 @@
 
   function cardSubText(c) {
     var parts = [];
+    var prop = (state.propertyType || '').trim();
+    if (prop) parts.push(prop);
     var areaTxt = areaPyeongText(state.area);
     if (areaTxt) parts.push(areaTxt);
     parts.push(c.newPrice !== null ? '신축 시세 반영 추정' : '현재 고시·추정치 기준');
@@ -1670,7 +1692,7 @@
 
     renderUnionChips();
     renderApplyTypeChips();
-    renderDeduct(c);
+    renderPropTypeChips();
     renderRatioChips();
     renderHelpers(c);
     updateAfStatus();
@@ -1730,6 +1752,7 @@
 
   /* ================= 입력값 반영 ================= */
   function fillInputs() {
+    el('f-prop-type').value = state.propertyType || '';
     el('f-name').value = state.name || '';
     el('f-area').value = state.area || '';
     el('f-applyType').value = state.applyType || '';
@@ -1831,7 +1854,9 @@
     }
     L.push('');
     var areaTxt = areaPyeongText(state.area);
-    if (areaTxt) L.push('▫️ ' + areaTxt);
+    var propTxt = (state.propertyType || '').trim();
+    var specHead = [propTxt, areaTxt].filter(function (x) { return !!x; }).join(' · ');
+    if (specHead) L.push('▫️ ' + specHead);
     if (c.price !== null) L.push('▫️ 매매가 ' + fmtAmt(c.price));
     if (c.appraisal !== null) L.push('▫️ 감정평가액 ' + fmtAmt(c.appraisal));
     if (c.ratio !== null) L.push('▫️ 추정 비례율 ' + fmtPct(c.ratio) + '%');
@@ -2361,7 +2386,7 @@
 
     /* 텍스트 입력 */
     var map = [
-      ['f-name', 'name'], ['f-area', 'area'], ['f-price', 'price'], ['f-deposit', 'deposit'],
+      ['f-prop-type', 'propertyType'], ['f-name', 'name'], ['f-area', 'area'], ['f-price', 'price'], ['f-deposit', 'deposit'],
       ['f-loan', 'loan'], ['f-appraisal', 'appraisal'], ['f-union', 'unionPrice'], ['f-new', 'newPrice']
     ];
     map.forEach(function (m) {
@@ -2423,6 +2448,18 @@
       }
       clearPresetMark();
       renderUnionChips();
+      onChange();
+    });
+
+    /* 물건 종류 칩 · 직접 입력 */
+    el('propTypeChips').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.chip') : null;
+      if (!b) return;
+      var t = b.getAttribute('data-p') || '';
+      state.propertyType = (state.propertyType === t) ? '' : t;
+      el('f-prop-type').value = state.propertyType;
+      clearPresetMark();
+      renderPropTypeChips();
       onChange();
     });
 
