@@ -237,6 +237,33 @@ class ExtractTest(unittest.TestCase):
         self.assertIn("물건종류 / 단독주택", out)
         self.assertIn("가격 / 매매가:8억", out)
 
+    def test_area_keeps_land_and_exclusive_together(self):
+        """대지지분과 전용면적이 둘 다 있으면 하나만 고르지 않고 둘 다 담는다."""
+        self.assertEqual(
+            sim.find_area("면적 / 대지지분:75㎡ / 전용면적:80㎡"),
+            "대지 75㎡ / 전용 80㎡",
+        )
+        parsed = sim.extract(HANNAM_BODY, "한남5구역 46평")
+        self.assertEqual(parsed["state"]["area"], "대지 75㎡ / 전용 80㎡")
+
+    def test_area_table_header_labels_pair_with_next_row(self):
+        """성북2 표 캡처처럼 라벨 줄과 값 줄이 나뉜 경우."""
+        parsed = sim.extract(SUNGBUK_TABLE_TEXT, "물건상세정보")
+        self.assertEqual(parsed["state"]["area"], "대지 76.00㎡ / 전용 23.14㎡")
+
+    def test_area_single_or_unlabeled(self):
+        self.assertEqual(sim.find_area("전용면적 23.14㎡"), "전용 23.14㎡")
+        self.assertEqual(sim.find_area("대지 76.00㎡"), "대지 76.00㎡")
+        self.assertEqual(sim.find_area("마천2구역 84㎡ 매매 7.5억"), "84㎡")
+        self.assertEqual(sim.find_area(""), "")
+
+    def test_apply_type_parsed_separately_from_area(self):
+        parsed = sim.extract("성북2구역 84타입 / 조합원분양가 11억 / 매매가 6.2억", "성북2구역")
+        self.assertEqual(parsed["state"]["applyType"], "84타입")
+        self.assertEqual(parsed["state"]["unionPrice"], "11")
+        self.assertEqual(sim.find_apply_type("114 타입"), "114타입")
+        self.assertEqual(sim.find_apply_type("84㎡"), "")
+
 
 class DisclosureTest(unittest.TestCase):
     def test_real_block(self):
@@ -405,6 +432,18 @@ class RouteTest(unittest.TestCase):
         self.assertNotIn("presetRow", html)
         self.assertNotIn("상도15구역", html)
         self.assertNotIn("성수1지구", html)
+
+    def test_index_apply_type_and_png_save(self):
+        """신청 타입(applyType)은 기존 물건 면적과 분리되고, 캠처 모드에 이미지 저장 버튼이 있다."""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="f-applyType"', html)
+        self.assertIn('id="applyTypeChips"', html)
+        self.assertIn("📥 이미지 저장", html)
+        self.assertIn('id="btnSavePng"', html)
+        self.assertIn("TUMI_", html)
+        # 카드·카톡 요약은 신청 타입만 붙이고 기존 물건 면적은 붙이지 않는다.
+        self.assertIn("function unionLabel()", html)
+        self.assertNotIn("' (' + state.area.trim() + ')'", html)
 
     def test_parse_text(self):
         j = self.client.post("/api/parse-text", json={"text": Macheon_TEXT}).get_json()

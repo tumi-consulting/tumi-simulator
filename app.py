@@ -33,7 +33,7 @@ from flask import Flask, jsonify, request
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 UA_MOBILE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -1124,21 +1124,107 @@ def find_prop_type(*texts):
     return "", ""
 
 
+_AREA_UNIT = r"(㎡|m²|m2|제곱미터|평)"
+_AREA_VALUE_RE = re.compile(r"(\d{1,4}(?:\.\d+)?)\s*" + _AREA_UNIT, re.I)
+_AREA_LABEL_RE = re.compile(
+    r"(대지\s*지분|대지\s*면적|전용\s*면적|공급\s*면적|건축\s*면적|계약\s*면적|대지|전용|공급|건축|계약)"
+)
+_AREA_CANON = {
+    "대지지분": "대지",
+    "대지면적": "대지",
+    "대지": "대지",
+    "전용면적": "전용",
+    "전용": "전용",
+    "공급면적": "공급",
+    "공급": "공급",
+    "건축면적": "건축",
+    "계약면적": "계약",
+}
+_AREA_ORDER = ("대지", "전용")
+
+
+def _area_unit(raw):
+    u = (raw or "").strip()
+    if u and (u.lower() in ("m2", "m²") or u == "제곱미터"):
+        return "㎡"
+    return u
+
+
+def _area_canon(label):
+    return _AREA_CANON.get(re.sub(r"\s+", "", label or ""), "")
+
+
 def find_area(text):
+    """대지지분과 전용면적을 함께 표시한다. → '대지 76.00㎡ / 전용 23.14㎡'
+
+    - 같은 줄에 적힌 '대지지분:75㎡ / 전용면적:80㎡'는 라벨과 값을 그대로 짝짓고,
+    - 표 캡처처럼 라벨 줄과 값 줄이 나뉜 경우('매매가 대지지분 전용면적' 다음 줄
+      '62,000만원 76.00㎡ 23.14㎡')도 라벨 순서대로 값을 짝지어 읽는다.
+    하나만 있으면 있는 것만, 라벨이 없으면 예전처럼 숫자+단위만 돌려준다.
+    """
     if not text:
         return ""
+    found = {}
+
+    def put(canon, num, unit):
+        if canon and num and canon not in found:
+            found[canon] = num + _area_unit(unit)
+
+    # 1) 같은 줄 라벨:값 — '대지지분:75㎡', '전용면적 23.14㎡'
+    inline = re.compile(
+        _AREA_LABEL_RE.pattern + r"[ \t]*[:：]?[ \t]*" + _AREA_VALUE_RE.pattern, re.I
+    )
+    for line in text.splitlines():
+        for m in inline.finditer(line):
+            put(_area_canon(m.group(1)), m.group(2), m.group(3))
+
+    # 2) 라벨 줄 → 다음 줄 값 (표 캡처)
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        labels = [c for c in (_area_canon(m.group(1)) for m in _AREA_LABEL_RE.finditer(line)) if c]
+        labels = list(dict.fromkeys(labels))
+        if len(labels) < 2:
+            continue
+        same = [(m.group(1), m.group(2)) for m in _AREA_VALUE_RE.finditer(line)]
+        if same:
+            for canon, (num, unit) in zip(labels, same):
+                put(canon, num, unit)
+            continue
+        for nxt in lines[i + 1: i + 3]:
+            vals = [(m.group(1), m.group(2)) for m in _AREA_VALUE_RE.finditer(nxt)]
+            if not vals:
+                continue
+            for canon, (num, unit) in zip(labels, vals):
+                put(canon, num, unit)
+            break
+
+    parts = [canon + " " + found[canon] for canon in _AREA_ORDER if canon in found]
+    if parts:
+        return " / ".join(parts)
+    for canon in ("공급", "건축", "계약"):
+        if canon in found:
+            return canon + " " + found[canon]
+
     m = re.search(r"(\d{1,3}(?:\.\d+)?)\s*평", text)
     if m:
         return m.group(1) + "평"
-    m = re.search(
-        r"(?:전용|공급|대지|계약)\s*(?:면적)?\s*[:：]?\s*(\d{2,4}(?:\.\d+)?)\s*(?:㎡|m2|제곱미터)",
-        text,
-    )
+    m = _AREA_VALUE_RE.search(text)
     if m:
-        return m.group(1) + "㎡"
-    m = re.search(r"(\d{2,4}(?:\.\d+)?)\s*(?:㎡|m2|제곱미터)", text)
-    if m:
-        return m.group(1) + "㎡"
+        return m.group(1) + _area_unit(m.group(2))
+    return ""
+
+
+_APPLY_TYPE_RE = re.compile(r"(\d{2,3}[A-Za-z]?)\s*(?:㎡|m2)?\s*타입", re.I)
+
+
+def find_apply_type(*texts):
+    """'84타입'·'59A타입'처럼 적힌 조합원분양 신청 타입을 읽는다."""
+    for t in texts:
+        if not t:
+            continue
+        m = _APPLY_TYPE_RE.search(t)
+        if m:
+            return m.group(1).upper().replace("타입", "") + "타입"
     return ""
 
 
@@ -1308,7 +1394,8 @@ def extract(text, title=""):
         kind = disc["map"]["property_type"]
     if not trade and disc.get("map", {}).get("trade_type"):
         trade = disc["map"]["trade_type"]
-    area = find_area(head) or find_area(body)
+    area = find_area("\n".join([x for x in [head, body] if x]))
+    apply_type = find_apply_type(head, body)
     if not area and disc.get("map", {}).get("exclusive_area"):
         area = disc["map"]["exclusive_area"]
 
@@ -1357,6 +1444,7 @@ def extract(text, title=""):
     state = {
         "name": name,
         "area": area,
+        "applyType": apply_type,
         "price": fields["price"]["value"],
         "deposit": fields["deposit"]["value"],
         "appraisal": fields["appraisal"]["value"],
@@ -1389,6 +1477,8 @@ def extract(text, title=""):
     }
 
     summary_parts = [x for x in [name, area] if x]
+    if apply_type:
+        summary_parts.append("신청 " + apply_type)
     if labels["price"]:
         summary_parts.append("매매 " + labels["price"])
     if labels["appraisal"]:

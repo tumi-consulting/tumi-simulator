@@ -335,14 +335,20 @@
   .card-foot .cf-dot{ letter-spacing:0; font-weight:600; }
 
   /* ---------- capture mode ---------- */
-  .exit-capture{
+  .capture-actions{
     display:none; position:fixed; top:calc(8px + env(safe-area-inset-top,0px)); right:10px; z-index:80;
-    border:1px solid #E2DBD0; background:rgba(255,255,255,.94); color:#5B6371;
-    border-radius:999px; padding:7px 14px; font-size:12px; font-weight:700;
-    box-shadow:0 4px 16px rgba(20,23,27,.12);
-    opacity:0; pointer-events:none; transition:opacity .45s;
+    gap:7px; align-items:center; opacity:0; pointer-events:none; transition:opacity .45s;
   }
-  .exit-capture.show{ opacity:1; pointer-events:auto; }
+  .capture-actions.show{ opacity:1; pointer-events:auto; }
+  .cap-btn{
+    border:1px solid #E2DBD0; background:rgba(255,255,255,.95); color:#5B6371;
+    border-radius:999px; padding:8px 13px; font-size:12px; font-weight:700; white-space:nowrap;
+    box-shadow:0 4px 16px rgba(20,23,27,.12);
+  }
+  .cap-btn:active{ background:#F2F0EA; }
+  .cap-btn.primary{ background:#FF6B00; border-color:#FF6B00; color:#fff; box-shadow:0 4px 16px rgba(255,107,0,.28); }
+  .cap-btn.primary:active{ filter:brightness(.96); }
+  .cap-btn[disabled]{ opacity:.6; }
   body.capture{ background:#F8F7F4; padding-bottom:0; }
   body.capture .appbar,
   body.capture .panel-input,
@@ -353,7 +359,7 @@
   body.capture .layout{ display:block; max-width:none; padding:calc(26px + env(safe-area-inset-top,0px)) 18px calc(30px + env(safe-area-inset-bottom,0px)); }
   body.capture .panel-card{ margin:0 auto; max-width:432px; }
   body.capture .card{ box-shadow:0 10px 34px rgba(20,23,27,.10); }
-  body.capture .exit-capture{ display:block; }
+  body.capture .capture-actions{ display:flex; }
 
   /* ---------- bottom bar ---------- */
   .bottombar{
@@ -418,7 +424,7 @@
   }
   @media print{
     body{ background:#fff; padding:0; }
-    .appbar,.panel-input,.bottombar,.toast,.copy-panel,.exit-capture,.prompt-row{ display:none !important; }
+    .appbar,.panel-input,.bottombar,.toast,.copy-panel,.capture-actions,.prompt-row{ display:none !important; }
     .layout{ display:block; max-width:none; padding:0; }
     .panel-card{ margin:0; position:static; }
     .card{ box-shadow:none; border:0; border-radius:0; max-width:760px; margin:0 auto; }
@@ -484,8 +490,8 @@
         <input class="input" id="f-name" type="text" placeholder="예) 마천2구역 단독주택" autocomplete="off">
       </div>
       <div class="field">
-        <label class="flabel" for="f-area">평형 (선택)</label>
-        <input class="input" id="f-area" type="text" placeholder="예) 84㎡ · 34평" autocomplete="off">
+        <label class="flabel" for="f-area">면적 (선택)</label>
+        <input class="input" id="f-area" type="text" placeholder="예) 전용 23.14㎡ · 대지 76.00㎡" autocomplete="off">
       </div>
     </div>
 
@@ -541,6 +547,16 @@
         <div class="chips" id="unionChips"></div>
         <div class="help" id="h-union"></div>
       </div>
+
+      <div class="field">
+        <div class="flabel-row">
+          <label class="flabel" for="f-applyType">신청 타입 (선택)</label>
+          <span class="flabel-note">기존 물건 면적과 별개</span>
+        </div>
+        <input class="input" id="f-applyType" type="text" placeholder="예) 84타입 · 59A타입" autocomplete="off">
+        <div class="chips" id="applyTypeChips"></div>
+        <div class="help" id="h-applyType"></div>
+      </div>
     </div>
 
     <div class="block">
@@ -561,7 +577,7 @@
   </section>
 
   <section class="panel-card">
-    <div class="card-cap"><span>손님 전달용 카드</span><span class="card-cap-hint">이 영역을 캡처해 보내세요</span></div>
+    <div class="card-cap"><span>손님 전달용 카드</span><span class="card-cap-hint">캡처 모드에서 이미지로 저장</span></div>
 
     <article class="card" id="captureCard">
       <div class="card-top">
@@ -623,7 +639,10 @@
   <button type="button" class="btn btn-outline" id="btnCopy">📋 카톡 요약 복사</button>
 </div>
 
-<button type="button" class="exit-capture" id="exitCapture">편집으로</button>
+<div class="capture-actions" id="captureActions">
+  <button type="button" class="cap-btn primary" id="btnSavePng">📥 이미지 저장</button>
+  <button type="button" class="cap-btn" id="exitCapture">닫기</button>
+</div>
 
 <div class="copy-panel" id="pastePanel">
   <div class="cp-head"><span>물건 정보 · 카톡 문구 붙여넣기</span><button type="button" id="pasteClose">닫기</button></div>
@@ -653,10 +672,13 @@
   var K_NOTICE  = LS_PREFIX + 'notice';     /* 필수 고지정보 보관 키 */
 
   var EOK = 1e8, MAN = 1e4;
+  /* 칩의 a = 신청 타입(applyType). 예전에는 기존 물건 면적을 넣었는데,
+     이제 면적(area)과 신청 타입을 완전히 분리한다. */
   var DEFAULT_CHIPS = [
-    { l: '59㎡ 9억',  v: '9',  a: '59㎡' },
-    { l: '84㎡ 12억', v: '12', a: '84㎡' }
+    { l: '59㎡ 9억',  v: '9',  a: '59타입' },
+    { l: '84㎡ 12억', v: '12', a: '84타입' }
   ];
+  var APPLY_TYPES = ['59타입', '84타입', '114타입'];
 
   /* ================= 숫자 파싱/표기 ================= */
   function parseAmount(raw, opts) {
@@ -768,7 +790,7 @@
   /* ================= 상태 ================= */
   function blankState() {
     return {
-      name: '', area: '', price: '', deposit: '', appraisal: '', ratio: '100',
+      name: '', area: '', applyType: '', price: '', deposit: '', appraisal: '', ratio: '100',
       rightsMode: 'ratio', rights: '', unionPrice: '',
       newPrice: '', chips: null, presetId: null
     };
@@ -778,7 +800,7 @@
      localStorage에 남아 있던 값이나 바깥에서 넘어온 JSON이
      숫자·부분 객체·별칭 키여도 화면이 깨지지 않게 표준 모양으로 맞춘다. */
   var STR_FIELDS = [
-    'name', 'area', 'price', 'deposit', 'appraisal', 'ratio', 'rights',
+    'name', 'area', 'applyType', 'price', 'deposit', 'appraisal', 'ratio', 'rights',
     'unionPrice', 'newPrice', '_source', '_filledAt', '_note'
   ];
   var ALIAS = { memo: 'name', title: 'name', union: 'unionPrice', new: 'newPrice', rightsValue: 'rights' };
@@ -817,6 +839,10 @@
 
     d.rightsMode = (o.rightsMode === 'direct') ? 'direct' : 'ratio';
 
+    /* 예전 저장값이 면적('59㎡')을 신청 타입 자리에 넣은 경우 타입으로 바꾼다. */
+    var at = (d.applyType || '').match(/^(\d{2,3})\s*(?:㎡|평)$/);
+    if (at) d.applyType = at[1] + '타입';
+
     if (Array.isArray(o.chips)) {
       var ch = [];
       for (var j = 0; j < o.chips.length && ch.length < 6; j++) {
@@ -824,7 +850,10 @@
         if (!c || typeof c !== 'object') continue;
         var cv = sstr(c.v).slice(0, 40);
         if (!cv) continue;
-        ch.push({ l: sstr(c.l).slice(0, 40) || (cv + '억'), v: cv, a: sstr(c.a).slice(0, 40) });
+        var ca = sstr(c.a).slice(0, 40);
+        var ma = ca.match(/^(\d{2,3})\s*(?:㎡|평)$/);
+        if (ma) ca = ma[1] + '타입';
+        ch.push({ l: sstr(c.l).slice(0, 40) || (cv + '억'), v: cv, a: ca });
       }
       d.chips = ch.length ? ch : null;
     }
@@ -1289,11 +1318,31 @@
   function renderUnionChips() {
     var chips = (state.chips && state.chips.length) ? state.chips : DEFAULT_CHIPS;
     var html = chips.map(function (c) {
-      var on = (String(state.unionPrice) === String(c.v)) ? ' on' : '';
-      return '<button type="button" class="chip' + on + '" data-v="' + esc(c.v) + '" data-a="' + esc(c.a || '') + '">' + esc(c.l) + '</button>';
+      var on = (String(state.unionPrice) === String(c.v)) &&
+               (!c.a || String(state.applyType || '') === String(c.a));
+      return '<button type="button" class="chip' + (on ? ' on' : '') + '" data-v="' + esc(c.v) + '" data-a="' + esc(c.a || '') + '">' + esc(c.l) + '</button>';
     }).join('');
     html += '<button type="button" class="chip chip-ghost" data-v="" data-a="">직접 입력</button>';
     el('unionChips').innerHTML = html;
+  }
+
+  /* ================= 렌더: 신청 타입 ================= */
+  function renderApplyTypeChips() {
+    var box = el('applyTypeChips');
+    if (!box) return;
+    var cur = (state.applyType || '').trim();
+    var html = APPLY_TYPES.map(function (t) {
+      return '<button type="button" class="chip' + (cur === t ? ' on' : '') + '" data-t="' + esc(t) + '">' + esc(t) + '</button>';
+    }).join('');
+    html += '<button type="button" class="chip chip-ghost" data-t="">직접 입력</button>';
+    box.innerHTML = html;
+  }
+
+  /* 카드의 조합원분양가 라벨 — 신청 타입이 있을 때만 붙인다.
+     기존 물건 면적(state.area)을 여기에 붙이지 않는다. */
+  function unionLabel() {
+    var t = (state.applyType || '').trim();
+    return '조합원분양가' + (t ? ' (' + t + ')' : '');
   }
 
   /* ================= 렌더: 저장 목록 ================= */
@@ -1327,17 +1376,33 @@
   }
 
   /* ================= 렌더: 카드 ================= */
+  function cardSubText(c) {
+    var parts = [];
+    if ((state.area || '').trim()) parts.push(state.area.trim());
+    parts.push(c.newPrice !== null ? '신축 시세 반영 추정' : '현재 고시·추정치 기준');
+    return parts.join(' · ');
+  }
+
+  function specRows(c) {
+    var rows = [];
+    if (c.price !== null) rows.push(['매매가', fmtAmt(c.price)]);
+    if (c.appraisal !== null) rows.push(['감정평가액', fmtAmt(c.appraisal)]);
+    if (c.ratio !== null && c.appraisal !== null) rows.push(['추정 비례율', fmtPct(c.ratio) + '%']);
+    if (c.rights !== null) rows.push(['권리가액', fmtAmt(c.rights)]);
+    if (c.p !== null) rows.push(['프리미엄 (P)', fmtAmt(c.p)]);
+    if ((state.deposit || '').trim() !== '') rows.push(['기보증금', fmtAmt(c.deposit)]);
+    if (c.union !== null) rows.push([unionLabel(), fmtAmt(c.union)]);
+    if (c.newPrice !== null) rows.push(['예상 신축 시세', fmtAmt(c.newPrice)]);
+    return rows;
+  }
+
   function render() {
     var c = compute(state);
 
     el('cDate').textContent = dateStr;
     el('cFootDate').textContent = dateStr;
     el('cTitle').textContent = (state.name || '').trim() || '매물명 미입력';
-
-    var subParts = [];
-    if ((state.area || '').trim()) subParts.push(state.area.trim());
-    subParts.push(c.newPrice !== null ? '신축 시세 반영 추정' : '현재 고시·추정치 기준');
-    el('cSub').textContent = subParts.join(' · ');
+    el('cSub').textContent = cardSubText(c);
 
     /* 초기투자금 */
     el('cInit').textContent = c.init !== null ? fmtAmt(c.init) : '—';
@@ -1371,15 +1436,7 @@
     }
 
     /* 세부 내역 */
-    var rows = [];
-    if (c.price !== null) rows.push(['매매가', fmtAmt(c.price), false]);
-    if (c.appraisal !== null) rows.push(['감정평가액', fmtAmt(c.appraisal), false]);
-    if (c.ratio !== null && c.appraisal !== null) rows.push(['추정 비례율', fmtPct(c.ratio) + '%', false]);
-    if (c.rights !== null) rows.push(['권리가액', fmtAmt(c.rights), false]);
-    if (c.p !== null) rows.push(['프리미엄 (P)', fmtAmt(c.p), false]);
-    if ((state.deposit || '').trim() !== '') rows.push(['기보증금', fmtAmt(c.deposit), false]);
-    if (c.union !== null) rows.push(['조합원분양가' + ((state.area || '').trim() ? ' (' + state.area.trim() + ')' : ''), fmtAmt(c.union), false]);
-    if (c.newPrice !== null) rows.push(['예상 신축 시세', fmtAmt(c.newPrice), false]);
+    var rows = specRows(c);
 
     el('cSpec').innerHTML = rows.length
       ? rows.map(function (r) {
@@ -1387,6 +1444,8 @@
         }).join('')
       : '<div class="spec-empty">매매가와 감정평가액을 넣으면 상세 내역이 채워집니다</div>';
 
+    renderUnionChips();
+    renderApplyTypeChips();
     renderHelpers(c);
     updateAfStatus();
   }
@@ -1421,6 +1480,7 @@
   function fillInputs() {
     el('f-name').value = state.name || '';
     el('f-area').value = state.area || '';
+    el('f-applyType').value = state.applyType || '';
     el('f-price').value = state.price || '';
     el('f-deposit').value = state.deposit || '';
     el('f-appraisal').value = state.appraisal || '';
@@ -1523,7 +1583,7 @@
     if (c.rights !== null) L.push('▫️ 권리가액 ' + fmtAmt(c.rights));
     if (c.p !== null) L.push('▫️ 프리미엄(P) ' + fmtAmt(c.p));
     if ((state.deposit || '').trim() !== '') L.push('▫️ 기보증금 ' + fmtAmt(c.deposit));
-    if (c.union !== null) L.push('▫️ 조합원분양가 ' + fmtAmt(c.union) + ((state.area || '').trim() ? ' (' + state.area.trim() + ')' : ''));
+    if (c.union !== null) L.push('▫️ ' + unionLabel() + ' ' + fmtAmt(c.union));
     if (c.newPrice !== null) L.push('▫️ 예상 신축 시세 ' + fmtAmt(c.newPrice));
     L.push('');
     L.push('※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며, 최종 분담금은 조합 총회 및 개인 보유 상황에 따라 달라질 수 있습니다.');
@@ -1573,16 +1633,17 @@
   /* ================= 캡처 모드 ================= */
   var exitTimer = null;
   function showExit() {
-    var b = el('exitCapture');
+    var b = el('captureActions');
+    if (!b) return;
     b.classList.add('show');
     if (exitTimer) clearTimeout(exitTimer);
-    exitTimer = setTimeout(function () { b.classList.remove('show'); }, 2400);
+    exitTimer = setTimeout(function () { b.classList.remove('show'); }, 3200);
   }
   function enterCapture() {
     document.body.classList.add('capture');
     window.scrollTo(0, 0);
     showExit();
-    toast('탭하면 편집 버튼이 나타나요', 1600);
+    toast('탭하면 이미지 저장 버튼이 나타나요', 1800);
     requestAnimationFrame(function () {
       requestAnimationFrame(fitCard);
     });
@@ -1602,11 +1663,413 @@
     document.body.classList.remove('capture');
     el('captureCard').style.transform = '';
     if (exitTimer) clearTimeout(exitTimer);
-    el('exitCapture').classList.remove('show');
+    var b = el('captureActions');
+    if (b) b.classList.remove('show');
   }
   function nudgeExit() {
     if (!document.body.classList.contains('capture')) return;
     showExit();
+  }
+
+  /* ================= 카드 → PNG =================
+     외부 라이브러리 없이 Canvas 2D로 화면 카드와 같은 배치를 직접 그린다.
+     430px 폭을 기기 픽셀 3배(1290px)로 그려 폰에서도 글자가 또렷하다. */
+  var PNG_W = 430, PNG_SCALE = 3;
+  var PNG_FONT = 'Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", Roboto, sans-serif';
+  var PNG_INK = '#15181C', PNG_INK2 = '#5B6371', PNG_INK3 = '#8C929A';
+  var PNG_LINE = '#E9E4DA', PNG_LINE2 = '#F2EEE7', PNG_PAPER2 = '#FBF9F5';
+
+  function pngFont(ctx, weight, size) {
+    ctx.font = weight + ' ' + size + 'px ' + PNG_FONT;
+  }
+  function pngLS(ctx, v) {
+    try { ctx.letterSpacing = v; } catch (e) {}
+  }
+  function pngRR(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(x, y, w, h, r);
+      return;
+    }
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  /* 단어 단위로 줄을 바꾸고, 한 단어가 폭을 넘으면 글자 단위로 끊는다. */
+  function pngWrap(ctx, text, maxW) {
+    var out = [];
+    var src = String(text === null || text === undefined ? '' : text);
+    var paras = src.split('\n');
+    for (var p = 0; p < paras.length; p++) {
+      var para = paras[p];
+      if (!para) { out.push(''); continue; }
+      var words = para.split(' ');
+      var line = '';
+      for (var i = 0; i < words.length; i++) {
+        var w = words[i];
+        var cand = line ? line + ' ' + w : w;
+        if (ctx.measureText(cand).width <= maxW) { line = cand; continue; }
+        if (line) { out.push(line); line = ''; }
+        var chunk = '';
+        for (var j = 0; j < w.length; j++) {
+          var ch = chunk + w.charAt(j);
+          if (chunk && ctx.measureText(ch).width > maxW) {
+            out.push(chunk);
+            chunk = w.charAt(j);
+          } else {
+            chunk = ch;
+          }
+        }
+        line = chunk;
+      }
+      if (line) out.push(line);
+    }
+    return out.length ? out : [''];
+  }
+  function pngHLine(ctx, x1, x2, y, scale, color, dash) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    if (dash) ctx.setLineDash(dash);
+    var yy = (Math.floor(y * scale) + 0.5) / scale;
+    ctx.beginPath();
+    ctx.moveTo(x1, yy);
+    ctx.lineTo(x2, yy);
+    ctx.stroke();
+    ctx.restore();
+  }
+  function pngTileMetrics(ctx, t, w) {
+    var inner = w - 24;
+    pngFont(ctx, 700, 10.5); var l = pngWrap(ctx, t.label, inner);
+    pngFont(ctx, 800, 17); var v = pngWrap(ctx, t.value, inner);
+    pngFont(ctx, 500, 10); var n = pngWrap(ctx, t.note, inner);
+    var h = 11 + l.length * 14 + 3 + v.length * 21 + 3 + n.length * 13 + 10;
+    return { l: l, v: v, n: n, h: h };
+  }
+  function pngTile(ctx, t, x, y, w, h) {
+    var m = pngTileMetrics(ctx, t, w);
+    pngRR(ctx, x, y, w, h, 13);
+    ctx.fillStyle = PNG_PAPER2;
+    ctx.fill();
+    ctx.strokeStyle = PNG_LINE2;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    var tx = x + 12, ty = y + 11, i;
+    pngFont(ctx, 700, 10.5);
+    ctx.fillStyle = PNG_INK3;
+    for (i = 0; i < m.l.length; i++) { ctx.fillText(m.l[i], tx, ty); ty += 14; }
+    ty += 3;
+    pngFont(ctx, 800, 17);
+    ctx.fillStyle = PNG_INK;
+    for (i = 0; i < m.v.length; i++) { ctx.fillText(m.v[i], tx, ty); ty += 21; }
+    ty += 3;
+    pngFont(ctx, 500, 10);
+    ctx.fillStyle = PNG_INK3;
+    for (i = 0; i < m.n.length; i++) { ctx.fillText(m.n[i], tx, ty); ty += 13; }
+  }
+
+  function buildCardCanvas() {
+    var c = compute(state);
+    var scale = PNG_SCALE, W = PNG_W, PX = 20, PTY = 22, PB = 16;
+    var iw = W - PX * 2;
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(W * scale);
+    cv.height = Math.round(2600 * scale);
+    var ctx = cv.getContext('2d');
+    if (!ctx) return null;
+    ctx.scale(scale, scale);
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+
+    var y = 3 + PTY;
+    var i, lines;
+
+    /* 헤더 — TUMI · 재개발 매수 시뮬레이션 / 날짜 */
+    pngFont(ctx, 800, 11.5);
+    pngLS(ctx, '1.6px');
+    ctx.fillStyle = PNG_INK;
+    ctx.fillText('TUMI', PX, y);
+    var markW = ctx.measureText('TUMI').width;
+    pngLS(ctx, '0px');
+    ctx.fillStyle = '#FF6B00';
+    ctx.beginPath();
+    ctx.arc(PX + markW + 7, y + 7, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+    pngFont(ctx, 600, 11);
+    ctx.fillStyle = PNG_INK3;
+    ctx.fillText('재개발 매수 시뮬레이션', PX + markW + 15, y + 1);
+    ctx.textAlign = 'right';
+    ctx.fillText(dateStr, W - PX, y + 1);
+    ctx.textAlign = 'left';
+    y += 14;
+
+    /* 제목 · 부제 */
+    y += 14;
+    pngFont(ctx, 800, 21);
+    ctx.fillStyle = PNG_INK;
+    lines = pngWrap(ctx, (state.name || '').trim() || '매물명 미입력', iw);
+    for (i = 0; i < lines.length; i++) { ctx.fillText(lines[i], PX, y); y += 27; }
+    y += 4;
+    pngFont(ctx, 500, 12);
+    ctx.fillStyle = PNG_INK2;
+    lines = pngWrap(ctx, cardSubText(c), iw);
+    for (i = 0; i < lines.length; i++) { ctx.fillText(lines[i], PX, y); y += 17; }
+
+    /* 초기투자금 */
+    y += 15;
+    pngFont(ctx, 700, 11.5);
+    ctx.fillStyle = PNG_INK3;
+    ctx.fillText('초기투자금', PX, y);
+    y += 15;
+    pngFont(ctx, 800, 31);
+    ctx.fillStyle = PNG_INK;
+    lines = pngWrap(ctx, c.init !== null ? fmtAmt(c.init) : '—', iw);
+    for (i = 0; i < lines.length; i++) { ctx.fillText(lines[i], PX, y); y += 35; }
+    y += 1;
+    pngFont(ctx, 500, 11.5);
+    ctx.fillStyle = PNG_INK2;
+    lines = pngWrap(ctx, (c.deposit > 0)
+      ? '매매가 − 기보증금 ' + fmtAmt(c.deposit)
+      : '매매가 − 기보증금', iw);
+    for (i = 0; i < lines.length; i++) { ctx.fillText(lines[i], PX, y); y += 16; }
+    y += 4;
+
+    /* 추가분담금 · 총 매수원가 */
+    y += 13;
+    var gap = 9, tw = (iw - gap) / 2;
+    var refund = (c.extra !== null && c.extra < 0);
+    var t1 = {
+      label: refund ? '예상 환급금' : '예상 추가분담금',
+      value: c.extra !== null ? fmtAmt(Math.abs(c.extra)) : '—',
+      note: refund ? '권리가액 − 조합원분양가' : '조합원분양가 − 권리가액'
+    };
+    var t2 = {
+      label: '준공까지 총 매수원가',
+      value: c.total !== null ? fmtAmt(c.total) : '—',
+      note: '매매가 + 추가분담금'
+    };
+    var th = Math.max(pngTileMetrics(ctx, t1, tw).h, pngTileMetrics(ctx, t2, tw).h);
+    pngTile(ctx, t1, PX, y, tw, th);
+    pngTile(ctx, t2, PX + tw + gap, y, tw, th);
+    y += th + 11;
+
+    /* 안전마진 */
+    if (c.margin !== null) {
+      var neg = c.margin < 0;
+      var bandH = 61;
+      pngRR(ctx, PX, y, iw, bandH, 13);
+      var g = ctx.createLinearGradient(PX, y, PX + iw, y + bandH);
+      g.addColorStop(0, neg ? '#FDF1EF' : '#FFF3E8');
+      g.addColorStop(1, neg ? '#FEFAFA' : '#FFF9F3');
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = neg ? '#F3D6D2' : '#FFDFC4';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      pngFont(ctx, 700, 10.5);
+      ctx.fillStyle = neg ? '#A63A31' : '#C05A12';
+      ctx.fillText('예상 안전마진', PX + 13, y + 11);
+      pngFont(ctx, 800, 18);
+      ctx.fillStyle = neg ? '#B42318' : '#D2560A';
+      ctx.fillText((c.margin >= 0 ? '+' : '') + fmtAmt(c.margin), PX + 13, y + 26);
+      ctx.textAlign = 'right';
+      pngFont(ctx, 600, 10);
+      ctx.globalAlpha = 0.75;
+      ctx.fillText('신축 시세 − 총 매수원가', W - PX - 13, y + 25);
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+      y += bandH + 11;
+    }
+
+    /* 세부 내역 */
+    y += 14;
+    pngHLine(ctx, PX, W - PX, y, scale, PNG_LINE);
+    y += 1;
+    var rows = specRows(c);
+    if (!rows.length) {
+      pngFont(ctx, 500, 12);
+      ctx.fillStyle = PNG_INK3;
+      ctx.textAlign = 'center';
+      ctx.fillText('매매가와 감정평가액을 넣으면 상세 내역이 채워집니다', W / 2, y + 14);
+      ctx.textAlign = 'left';
+      y += 38;
+    } else {
+      for (var r = 0; r < rows.length; r++) {
+        pngFont(ctx, 500, 12.5);
+        var kLines = pngWrap(ctx, rows[r][0], iw - 120);
+        pngFont(ctx, 700, 12.5);
+        var vLines = pngWrap(ctx, rows[r][1], iw - 40);
+        var rowH = Math.max(kLines.length, vLines.length) * 18 + 13;
+        var ty = y + 7;
+        pngFont(ctx, 500, 12.5);
+        ctx.fillStyle = PNG_INK2;
+        for (i = 0; i < kLines.length; i++) { ctx.fillText(kLines[i], PX, ty); ty += 18; }
+        var vy = y + 7;
+        ctx.textAlign = 'right';
+        pngFont(ctx, 700, 12.5);
+        ctx.fillStyle = PNG_INK;
+        for (i = 0; i < vLines.length; i++) { ctx.fillText(vLines[i], W - PX, vy); vy += 18; }
+        ctx.textAlign = 'left';
+        y += rowH;
+        pngHLine(ctx, PX, W - PX, y, scale, PNG_LINE2);
+      }
+    }
+
+    /* 안내문 · 푸터 */
+    y += 12;
+    pngFont(ctx, 400, 10);
+    ctx.fillStyle = PNG_INK3;
+    lines = pngWrap(ctx, '※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며, 최종 분담금은 조합 총회 및 개인 보유 상황에 따라 달라질 수 있습니다. | 투미재개발부동산중개법인', iw);
+    for (i = 0; i < lines.length; i++) { ctx.fillText(lines[i], PX, y); y += 15.5; }
+    y += 10;
+    pngHLine(ctx, PX, W - PX, y, scale, PNG_LINE, [4, 4]);
+    y += 8;
+    pngFont(ctx, 700, 9.5);
+    pngLS(ctx, '0.9px');
+    ctx.fillStyle = '#A8ADB4';
+    ctx.fillText('TUMI', PX, y);
+    pngLS(ctx, '0px');
+    ctx.textAlign = 'right';
+    pngFont(ctx, 600, 9.5);
+    ctx.fillText(dateStr, W - PX, y);
+    ctx.textAlign = 'left';
+    y += 13;
+    y += PB;
+
+    /* 바탕(둥근 모서리) + 내용 + 상단 컬러 바 + 테두리 */
+    var outH = Math.ceil(y * scale);
+    var out = document.createElement('canvas');
+    out.width = cv.width;
+    out.height = outH;
+    var octx = out.getContext('2d');
+    if (!octx) return null;
+    octx.save();
+    octx.scale(scale, scale);
+    pngRR(octx, 0.5, 0.5, W - 1, y - 1, 20);
+    octx.fillStyle = '#FFFFFF';
+    octx.fill();
+    octx.restore();
+
+    octx.drawImage(cv, 0, 0, cv.width, outH, 0, 0, cv.width, outH);
+
+    octx.save();
+    octx.scale(scale, scale);
+    pngRR(octx, 0.5, 0.5, W - 1, y - 1, 20);
+    octx.clip();
+    var top = octx.createLinearGradient(0, 0, W, 0);
+    top.addColorStop(0, '#FF6B00');
+    top.addColorStop(0.45, '#FF9550');
+    top.addColorStop(1, '#FFD3B0');
+    octx.fillStyle = top;
+    octx.fillRect(0, 0, W, 3);
+    octx.restore();
+
+    octx.save();
+    octx.scale(scale, scale);
+    pngRR(octx, 0.5, 0.5, W - 1, y - 1, 20);
+    octx.strokeStyle = '#E6E0D5';
+    octx.lineWidth = 1;
+    octx.stroke();
+    octx.restore();
+
+    return out;
+  }
+
+  function pngFileName() {
+    var n = ((state.name || '').trim() || '매물').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!n) n = '매물';
+    if (n.length > 40) n = n.slice(0, 40).trim();
+    return 'TUMI_' + n + '.png';
+  }
+  function dataUrlBlob(url) {
+    try {
+      var parts = String(url).split(',');
+      var mime = (parts[0].match(/:(.*?);/) || [])[1] || 'image/png';
+      var bin = atob(parts[1]);
+      var arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: mime });
+    } catch (e) { return null; }
+  }
+  function openPng(blob) {
+    try {
+      var url = URL.createObjectURL(blob);
+      var win = window.open(url, '_blank');
+      if (win) toast('새 창 이미지를 길게 눌러 저장하세요', 3000);
+      else toast('이미지를 저장하지 못했어요');
+    } catch (e) {
+      toast('이미지를 저장하지 못했어요');
+    }
+  }
+  function deliverPng(blob, name) {
+    if (!blob) { toast('PNG를 만들지 못했어요'); return; }
+    var file = null;
+    try { file = new File([blob], name, { type: 'image/png' }); } catch (e) { file = null; }
+    var ua = navigator.userAgent || '';
+    var inApp = /(; wv\)|\bwv\b|KAKAOTALK|FBAN|FBAV|Instagram|NAVER\(inapp)/i.test(ua);
+    var canShare = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+
+    function shareIt() {
+      if (!canShare) { openPng(blob); return; }
+      navigator.share({ files: [file], title: name }).catch(function () { openPng(blob); });
+    }
+
+    /* 앱 안 브라우저(WebView)는 <a download>가 막히는 경우가 많아 공유 시트로 넘긴다. */
+    if (inApp && canShare) { shareIt(); return; }
+
+    var url = null;
+    try {
+      url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        try { document.body.removeChild(a); } catch (e) {}
+        try { URL.revokeObjectURL(url); } catch (e) {}
+      }, 8000);
+      toast('이미지로 저장했어요 · ' + name, 2600);
+    } catch (e) {
+      shareIt();
+    }
+  }
+  var pngBusy = false;
+  function saveCardPng() {
+    if (pngBusy) return;
+    pngBusy = true;
+    var btn = el('btnSavePng');
+    var label = btn ? btn.textContent : '';
+    if (btn) { btn.textContent = '⏳ 만드는 중…'; btn.disabled = true; }
+    setTimeout(function () {
+      var done = function () {
+        pngBusy = false;
+        if (btn) { btn.textContent = label; btn.disabled = false; }
+      };
+      var cv = null;
+      try { cv = buildCardCanvas(); } catch (e) { cv = null; }
+      if (!cv) { toast('이미지를 만들지 못했어요'); done(); return; }
+      var name = pngFileName();
+      var fallback = function () {
+        try { deliverPng(dataUrlBlob(cv.toDataURL('image/png')), name); }
+        catch (e2) { toast('이미지를 만들지 못했어요'); }
+      };
+      if (!cv.toBlob) { fallback(); done(); return; }
+      try {
+        cv.toBlob(function (blob) {
+          if (blob) deliverPng(blob, name); else fallback();
+          done();
+        }, 'image/png');
+      } catch (e) {
+        fallback();
+        done();
+      }
+    }, 40);
   }
 
   /* ================= 토스트 ================= */
@@ -1687,7 +2150,8 @@
       onChange();
     });
 
-    /* 분양가 칩 */
+    /* 분양가 칩 — 누르면 조합원분양가와 신청 타입만 바꾸고,
+       기존 물건 면적(state.area)은 건드리지 않는다. */
     el('unionChips').addEventListener('click', function (ev) {
       var b = ev.target.closest ? ev.target.closest('.chip') : null;
       if (!b) return;
@@ -1696,12 +2160,32 @@
       if (v) {
         state.unionPrice = v;
         el('f-union').value = v;
-        if (a) { state.area = a; el('f-area').value = a; }
+        if (a) {
+          state.applyType = a;
+          el('f-applyType').value = a;
+        }
       } else {
         el('f-union').focus();
       }
       clearPresetMark();
       renderUnionChips();
+      onChange();
+    });
+
+    /* 신청 타입 칩 · 직접 입력 */
+    el('applyTypeChips').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.chip') : null;
+      if (!b) return;
+      var t = b.getAttribute('data-t') || '';
+      if (!t) { el('f-applyType').focus(); return; }
+      state.applyType = (state.applyType === t) ? '' : t;
+      el('f-applyType').value = state.applyType;
+      clearPresetMark();
+      onChange();
+    });
+    el('f-applyType').addEventListener('input', function () {
+      state.applyType = el('f-applyType').value;
+      clearPresetMark();
       onChange();
     });
 
@@ -1726,6 +2210,10 @@
     el('btnSave').addEventListener('click', saveItem);
     el('btnCapture').addEventListener('click', enterCapture);
     el('exitCapture').addEventListener('click', exitCapture);
+    el('btnSavePng').addEventListener('click', function (ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      saveCardPng();
+    });
     el('captureCard').addEventListener('click', nudgeExit);
 
     el('btnCopy').addEventListener('click', function () {
