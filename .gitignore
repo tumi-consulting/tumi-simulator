@@ -1,0 +1,15 @@
+# 실행 환경
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 비밀값
+.env
+.env.*
+!.env.example
+
+# 로그·캐시
+*.log
+.pytest_cache/
+.DS_Store

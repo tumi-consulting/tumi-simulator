@@ -1,0 +1,1645 @@
+# -*- coding: utf-8 -*-
+"""TUMI 재개발 매수 시뮬레이터 — 독립 웹사이트 백엔드.
+
+피클(Pickle) 없이 어디서나 실행되는 Flask 앱이다.
+- `GET  /`                 : static/index.html 서빙
+- `GET  /api/health`       : 서버 상태(카페 로그인 쿠키·OCR 설정 여부)
+- `POST /api/parse-cafe`   : 네이버 카페 매물 글 → 제목·본문·필수고지정보 파싱
+- `POST /api/parse-text`   : SFA·카톡 매물 문구 파싱
+- `POST /api/parse-image`  : SFA 화면 사진 OCR(키 설정 시) → 같은 파서로 전달
+
+카페 글 읽기 두 경로
+1) 공유 링크(`naver.me/…` 또는 `art=` 토큰이 붙은 주소) → 로그인 없이 조회
+2) 일반 주소(`cafe.naver.com/real9990/46180`) → 서버 환경변수에 저장한
+   네이버 로그인 쿠키(NAVER_NID_AUT·NAVER_NID_SES 또는 NAVER_COOKIE)로 조회
+
+금액은 모두 '억' 단위 문자열로 돌려준다(화면 입력칸이 그 표기를 그대로 읽는다).
+"""
+
+import base64
+import datetime as dt
+import hmac
+import html as html_mod
+import json
+import os
+import re
+import time
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+import requests
+from flask import Flask, jsonify, request
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+
+APP_VERSION = "1.0.0"
+UA_MOBILE = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
+UA_PC = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+TIMEOUT = (3.5, 6.0)
+OCR_TIMEOUT = (5.0, 45.0)
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+app = Flask(__name__, static_folder=STATIC_DIR, static_url_path="/static")
+app.config["MAX_CONTENT_LENGTH"] = 14 * 1024 * 1024
+try:  # Flask 3
+    app.json.ensure_ascii = False
+except Exception:  # pragma: no cover - 구버전 Flask
+    app.config["JSON_AS_ASCII"] = False
+
+
+# --------------------------------------------------------------------------
+# 설정 확인
+# --------------------------------------------------------------------------
+
+def cafe_auth_configured():
+    """NAVER_NID_AUT·NAVER_NID_SES 두 쿠키가 모두 있는지 (health 표기 기준)."""
+    return bool(os.environ.get("NAVER_NID_AUT") and os.environ.get("NAVER_NID_SES"))
+
+
+def auth_cookies():
+    """환경변수에서 네이버 로그인 쿠키를 모은다."""
+    jar = {}
+    nid_aut = (os.environ.get("NAVER_NID_AUT") or "").strip()
+    nid_ses = (os.environ.get("NAVER_NID_SES") or "").strip()
+    if nid_aut and nid_ses:
+        jar["NID_AUT"] = nid_aut
+        jar["NID_SES"] = nid_ses
+    raw = (os.environ.get("NAVER_COOKIE") or "").strip()
+    if raw:
+        for part in raw.split(";"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                k = k.strip()
+                if k:
+                    jar[k] = v.strip()
+    return jar
+
+
+def auth_available():
+    return bool(auth_cookies())
+
+
+def ocr_provider():
+    if os.environ.get("OPENAI_API_KEY"):
+        return "openai"
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"
+    return None
+
+
+# --------------------------------------------------------------------------
+# 요청 제한 (공개 주소에 올렸을 때 남용 방지 — 직원 사용에는 영향 없는 수준)
+# --------------------------------------------------------------------------
+
+_RATE = {}
+_RATE_LIMIT = int(os.environ.get("RATE_LIMIT_PER_MIN", "90") or 0)
+
+
+def rate_limited():
+    if _RATE_LIMIT <= 0:
+        return False
+    fwd = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    ip = fwd or request.remote_addr or "-"
+    now = time.time()
+    bucket = _RATE.setdefault(ip, [])
+    cutoff = now - 60.0
+    if len(bucket) > 200:
+        del bucket[: len(bucket) - 200]
+    bucket[:] = [t for t in bucket if t > cutoff]
+    if len(bucket) >= _RATE_LIMIT:
+        return True
+    bucket.append(now)
+    if len(_RATE) > 5000:  # 메모리 보호
+        _RATE.clear()
+    return False
+
+
+# --------------------------------------------------------------------------
+# 카페 글 가져오기
+# --------------------------------------------------------------------------
+
+class CafeError(Exception):
+    """화면에 그대로 보여줄 한국어 사유를 담는다."""
+
+    def __init__(self, message, code="fetch_failed", status=200):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status = status
+
+
+AUTH_MISSING_MSG = (
+    "이 카페 글은 네이버 로그인이 필요해요. 서버에 NAVER_NID_AUT·NAVER_NID_SES"
+    "(또는 NAVER_COOKIE)가 아직 설정되지 않았습니다.\n"
+    "카페 앱에서 글을 열고 '공유 → 링크 복사'로 만든 주소(naver.me/…)를 넣으면 "
+    "로그인 없이 바로 읽을 수 있어요."
+)
+AUTH_EXPIRED_MSG = (
+    "네이버 로그인 쿠키가 만료됐거나 이 카페에 가입되지 않은 계정이에요. "
+    "서버 환경변수 NAVER_NID_AUT·NAVER_NID_SES를 새 값으로 바꿔 주세요.\n"
+    "(공유 링크 naver.me/…는 로그인 없이 그대로 동작합니다.)"
+)
+SHARE_TOKEN_MSG = (
+    "공유 링크의 토큰이 만료됐어요. 카페 앱에서 글을 다시 열고 "
+    "'공유 → 링크 복사'로 새 주소를 만들어 넣어 주세요."
+)
+
+
+def _allowed_host(host):
+    h = (host or "").lower().strip(".")
+    return (
+        h == "naver.me"
+        or h.endswith(".naver.me")
+        or h == "cafe.naver.com"
+        or h.endswith(".cafe.naver.com")
+    )
+
+
+def _normalize_url(url):
+    url = (url or "").strip()
+    if not url:
+        raise CafeError("카페 링크를 먼저 넣어 주세요.", "no_url")
+    if not re.match(r"^https?://", url, re.I):
+        url = "https://" + url.lstrip("/")
+    host = urlparse(url).hostname
+    if not _allowed_host(host):
+        raise CafeError(
+            "네이버 카페 주소가 아니에요. 카페 글의 공유 링크(naver.me/…)나 "
+            "글 주소(cafe.naver.com/…)를 넣어 주세요.",
+            "not_cafe",
+        )
+    return url
+
+
+def _session(ua=None):
+    s = requests.Session()
+    s.headers.update(
+        {
+            "User-Agent": ua or UA_MOBILE,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.5",
+        }
+    )
+    return s
+
+
+def _apply_auth(s):
+    for k, v in auth_cookies().items():
+        try:
+            s.cookies.set(k, v, domain=".naver.com")
+        except Exception:  # pragma: no cover - 쿠키 이름이 비정상인 경우
+            pass
+    return s
+
+
+def _get(s, url, referer=None, timeout=TIMEOUT):
+    headers = {"Referer": referer} if referer else None
+    try:
+        return s.get(url, headers=headers, timeout=timeout, allow_redirects=True)
+    except requests.exceptions.Timeout:
+        raise CafeError("네이버 응답이 느려요. 잠시 뒤 다시 눌러 주세요.", "timeout")
+    except requests.exceptions.RequestException:
+        raise CafeError(
+            "네이버에 연결하지 못했어요. 서버 인터넷 상태를 확인해 주세요.", "network"
+        )
+
+
+def _identify(url):
+    """주소에서 카페 slug/cafeId, 글 번호, art 토큰을 뽑는다."""
+    p = urlparse(url)
+    q = parse_qs(p.query or "")
+    path = unquote(p.path or "")
+
+    def first(*keys):
+        for k in keys:
+            if q.get(k):
+                return q[k][0]
+        return None
+
+    art = first("art")
+    cafe_id = first("clubid", "cafeId", "cafeid", "clubId")
+    aid = first("articleid", "articleId", "articleid")
+    slug = None
+
+    m = re.search(r"/cafes/([^/]+)/articles/(\d+)", path)
+    if m:
+        seg = m.group(1)
+        if seg.isdigit():
+            cafe_id = cafe_id or seg
+        else:
+            slug = seg
+        aid = aid or m.group(2)
+    else:
+        segs = [x for x in path.split("/") if x]
+        if len(segs) >= 2 and segs[-1].isdigit():
+            cand = segs[-2]
+            if cand.lower() not in (
+                "articles",
+                "cafes",
+                "web",
+                "ca-fe",
+                "articleread.nhn",
+            ):
+                if not slug and not cand.isdigit():
+                    slug = cand
+                elif cand.isdigit():
+                    cafe_id = cafe_id or cand
+                aid = aid or segs[-1]
+        if not slug:
+            for i, seg in enumerate(segs):
+                low = seg.lower()
+                if low == "cafes" and i + 1 < len(segs):
+                    nxt = segs[i + 1]
+                    if nxt.isdigit():
+                        cafe_id = cafe_id or nxt
+                    else:
+                        slug = nxt
+                if low == "articles" and i + 1 < len(segs) and segs[i + 1].isdigit():
+                    aid = aid or segs[i + 1]
+
+    return {
+        "slug": slug,
+        "cafe_id": str(cafe_id) if cafe_id else None,
+        "article_id": str(aid) if aid else None,
+        "art": art,
+        "final_url": url,
+    }
+
+
+_CAFE_ID_CACHE = {}
+
+
+def _resolve_cafe_id(slug):
+    """카페 URL 아이디(real9990) → 숫자 카페 ID."""
+    if not slug:
+        return None
+    hit = _CAFE_ID_CACHE.get(slug)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    try:
+        s = _session()
+        r = _get(
+            s,
+            "https://apis.naver.com/cafe-web/cafe2/CafeGateInfo.json?cluburl=%s"
+            % quote(slug, safe=""),
+        )
+        if r.status_code == 200:
+            data = r.json()
+            info = (
+                ((data or {}).get("message") or {}).get("result") or {}
+            ).get("cafeInfoView") or {}
+            cid = info.get("cafeId")
+            if cid:
+                _CAFE_ID_CACHE[slug] = (str(cid), time.time())
+                return str(cid)
+    except (CafeError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _write_date(v):
+    if not v:
+        return ""
+    s = str(v).strip()
+    m = re.match(r"(\d{4})[-.](\d{2})[-.](\d{2})", s)
+    if m:
+        return "{}.{}.{}".format(m.group(1), m.group(2), m.group(3))
+    if re.fullmatch(r"\d{10,13}", s):
+        ts = int(s)
+        if ts > 10**12:
+            ts = ts / 1000.0
+        try:
+            d = dt.datetime.fromtimestamp(ts, dt.timezone(dt.timedelta(hours=9)))
+            return d.strftime("%Y.%m.%d")
+        except (OverflowError, OSError, ValueError):
+            return ""
+    return s[:10]
+
+
+def _article_from_json(data):
+    """여러 카페 API 응답 모양에서 글 한 건을 꺼낸다."""
+    if not isinstance(data, dict):
+        return None
+    result = data.get("result") if isinstance(data.get("result"), dict) else data
+    article = result.get("article") if isinstance(result.get("article"), dict) else None
+    if article is None and isinstance(data.get("article"), dict):
+        article = data["article"]
+    if not article:
+        return None
+
+    subject = (article.get("subject") or article.get("title") or "").strip()
+    content_html = article.get("contentHtml") or article.get("contentHtmlForPrint") or ""
+    content_text = article.get("content") or ""
+
+    if article.get("isReadable") is False and not content_html and not content_text:
+        raise CafeError(AUTH_EXPIRED_MSG, "login_required")
+
+    if not subject and not content_html and not content_text:
+        return None
+
+    writer = article.get("writer") or {}
+    menu = article.get("menu") or {}
+    if not isinstance(writer, dict):
+        writer = {}
+    if not isinstance(menu, dict):
+        menu = {}
+
+    return {
+        "title": subject,
+        "content_html": content_html,
+        "content_text": content_text,
+        "write_date": _write_date(article.get("writeDate")),
+        "menu": menu.get("name") or "",
+        "writer": writer.get("nick") or writer.get("name") or writer.get("memberNickname") or "",
+    }
+
+
+def _json_embedded_value(text, key):
+    m = re.search(r'"%s"\s*:\s*("(?:[^"\\]|\\.)*")' % re.escape(key), text)
+    if not m:
+        return ""
+    try:
+        return json.loads(m.group(1))
+    except ValueError:
+        return ""
+
+
+def _article_from_html(text, url):
+    """로그인 상태로 받은 HTML(모바일·PC)에서 글을 꺼낸다. 마지막 수단."""
+    if not text or len(text) < 500:
+        return None
+    title = _json_embedded_value(text, "subject")
+    if not title:
+        m = re.search(
+            r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']*)["\']',
+            text,
+            re.I,
+        )
+        if not m:
+            m = re.search(
+                r'<meta[^>]+content=["\']([^"\']*)["\'][^>]+property=["\']og:title["\']',
+                text,
+                re.I,
+            )
+        if m:
+            title = html_mod.unescape(m.group(1))
+    if not title:
+        m = re.search(r"<title[^>]*>([^<]*)</title>", text, re.I)
+        if m:
+            title = html_mod.unescape(m.group(1)).strip()
+            if title in ("네이버 카페", "NAVER CAFE"):
+                title = ""
+
+    content_html = _json_embedded_value(text, "contentHtml")
+    if not content_html:
+        marker = re.search(r'id=["\']articleContent["\']', text, re.I)
+        if marker:
+            seg = text[marker.end(): marker.end() + 300000]
+            end = re.search(
+                r'(?i)<(?:div|section)[^>]+id=["\']'
+                r'(?:articleBottom|articleReply|comment|app|footer)["\']',
+                seg,
+            )
+            content_html = seg[: end.start()] if end else seg
+    if not content_html:
+        return None
+
+    writer = _json_embedded_value(text, "nickname") or ""
+    write_date = _write_date(_json_embedded_value(text, "writeDate"))
+    return {
+        "title": title,
+        "content_html": content_html,
+        "content_text": "",
+        "write_date": write_date,
+        "menu": "",
+        "writer": writer,
+    }
+
+
+def _article_api_urls(ids):
+    """로그인 상태 조회 후보 주소(위에서부터 시도)."""
+    aid = ids["article_id"]
+    slug = ids["slug"]
+    cid = ids["cafe_id"]
+    out = []
+    if slug:
+        out.append(
+            "https://article.cafe.naver.com/gw/v4/cafes/%s/articles/%s"
+            "?useCafeId=false" % (quote(str(slug), safe=""), aid)
+        )
+    if cid:
+        out.append(
+            "https://article.cafe.naver.com/gw/v4/cafes/%s/articles/%s"
+            "?useCafeId=true" % (cid, aid)
+        )
+        out.append(
+            "https://apis.naver.com/cafe-web/cafe-articleapi/v2.1/cafes/%s/articles/%s"
+            "?useCafeId=true&requestFrom=A" % (cid, aid)
+        )
+        out.append(
+            "https://apis.naver.com/cafe-web/cafe-articleapi/v2/cafes/%s/articles/%s"
+            "?useCafeId=true&requestFrom=A" % (cid, aid)
+        )
+    return out
+
+
+def _article_html_urls(ids):
+    aid = ids["article_id"]
+    cid = ids["cafe_id"]
+    out = []
+    if cid:
+        out.append(
+            "https://cafe.naver.com/ArticleRead.nhn?clubid=%s&articleid=%s" % (cid, aid)
+        )
+        out.append(
+            "https://m.cafe.naver.com/ca-fe/web/cafes/%s/articles/%s" % (cid, aid)
+        )
+    if ids["slug"]:
+        out.append(
+            "https://m.cafe.naver.com/%s/%s" % (quote(str(ids["slug"]), safe=""), aid)
+        )
+    return out
+
+
+def _fetch_by_share_token(ids):
+    """공유 토큰(art=)으로 로그인 없이 조회."""
+    slug = ids["slug"]
+    cid = ids["cafe_id"]
+    art = quote(ids["art"], safe="")
+    if slug:
+        api = (
+            "https://article.cafe.naver.com/gw/v4/cafes/%s/articles/%s"
+            "?art=%s&useCafeId=false" % (quote(str(slug), safe=""), ids["article_id"], art)
+        )
+    elif cid:
+        api = (
+            "https://article.cafe.naver.com/gw/v4/cafes/%s/articles/%s"
+            "?art=%s&useCafeId=true" % (cid, ids["article_id"], art)
+        )
+    else:
+        raise CafeError(
+            "글 번호를 찾지 못했어요. 카페 글 화면에서 '공유'로 만든 링크를 넣어 주세요.",
+            "no_article_id",
+        )
+
+    s = _session()
+    r = _get(s, api, referer=ids["final_url"])
+    if r.status_code == 401:
+        raise CafeError(SHARE_TOKEN_MSG, "login_required")
+    if r.status_code == 404:
+        raise CafeError("글을 찾을 수 없어요. 삭제되었거나 주소가 잘못됐어요.", "not_found")
+    if r.status_code >= 400:
+        raise CafeError(
+            "네이버가 본문을 내주지 않았어요. 카페 앱에서 공유 링크를 새로 만들어 주세요.",
+            "blocked",
+        )
+    try:
+        data = r.json()
+    except ValueError:
+        raise CafeError("네이버 응답을 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.", "bad_json")
+
+    result = (data or {}).get("result") or {}
+    err = str(result.get("errorCode") or "")
+    if err in ("0004", "401"):
+        raise CafeError(SHARE_TOKEN_MSG, "login_required")
+
+    art_parsed = _article_from_json(data)
+    if not art_parsed:
+        raise CafeError("글 본문을 받지 못했어요. 공유 링크인지 확인해 주세요.", "empty")
+    art_parsed.update(
+        {
+            "cafe_id": str(result.get("cafeId") or ids["cafe_id"] or ""),
+            "article_id": str(result.get("articleId") or ids["article_id"]),
+            "cafe_slug": ids["slug"] or "",
+            "url": ids["final_url"],
+            "via": "share_token",
+        }
+    )
+    return art_parsed
+
+
+def _fetch_with_login(ids):
+    """저장한 네이버 로그인 쿠키로 조회. 여러 주소를 차례로 시도한다."""
+    s = _apply_auth(_session(UA_MOBILE))
+    seen_login = False
+    seen_notfound = False
+
+    for api in _article_api_urls(ids):
+        r = _get(s, api, referer=ids["final_url"])
+        if r.status_code == 401:
+            seen_login = True
+            continue
+        if r.status_code == 404:
+            seen_notfound = True
+            continue
+        if r.status_code >= 400:
+            continue
+        try:
+            data = r.json()
+        except ValueError:
+            continue
+        result = (data or {}).get("result") or {}
+        err = str(result.get("errorCode") or "")
+        if err in ("0004", "401"):
+            seen_login = True
+            continue
+        try:
+            art = _article_from_json(data)
+        except CafeError:
+            seen_login = True
+            continue
+        if art:
+            art.update(
+                {
+                    "cafe_id": str(result.get("cafeId") or ids["cafe_id"] or ""),
+                    "article_id": str(result.get("articleId") or ids["article_id"]),
+                    "cafe_slug": ids["slug"] or "",
+                    "url": ids["final_url"],
+                    "via": "login_cookie",
+                }
+            )
+            return art
+
+    pc = _apply_auth(_session(UA_PC))
+    for url in _article_html_urls(ids):
+        r = _get(pc, url, referer=ids["final_url"])
+        if r.status_code in (401, 403):
+            seen_login = True
+            continue
+        if r.status_code == 404:
+            seen_notfound = True
+            continue
+        if r.status_code >= 400:
+            continue
+        art = _article_from_html(r.text, (r.url or url))
+        if art:
+            art.update(
+                {
+                    "cafe_id": str(ids["cafe_id"] or ""),
+                    "article_id": str(ids["article_id"]),
+                    "cafe_slug": ids["slug"] or "",
+                    "url": ids["final_url"],
+                    "via": "login_cookie_html",
+                }
+            )
+            return art
+
+    if seen_login:
+        raise CafeError(AUTH_EXPIRED_MSG, "login_required")
+    if seen_notfound:
+        raise CafeError("글을 찾을 수 없어요. 삭제되었거나 주소가 잘못됐어요.", "not_found")
+    raise CafeError(
+        "네이버가 본문을 내주지 않았어요. 공유 링크(naver.me/…)로 다시 시도해 주세요.",
+        "blocked",
+    )
+
+
+def fetch_article(url):
+    """주소 한 건 → 글 제목·본문·메타."""
+    url = _normalize_url(url)
+    s = _session()
+    first = _get(s, url, referer=url)
+    if first.status_code == 404:
+        raise CafeError("글을 찾을 수 없어요. 삭제되었거나 주소가 잘못됐어요.", "not_found")
+    final_url = first.url or url
+    if not _allowed_host(urlparse(final_url).hostname):
+        raise CafeError("네이버 카페 주소가 아니에요.", "not_cafe")
+
+    ids = _identify(final_url)
+    if not ids["article_id"]:
+        raise CafeError(
+            "글 번호를 찾지 못했어요. 카페 글 화면에서 '공유'로 만든 링크를 넣어 주세요.",
+            "no_article_id",
+        )
+
+    if ids["art"]:
+        return _fetch_by_share_token(ids)
+
+    if not auth_available():
+        raise CafeError(AUTH_MISSING_MSG, "cafe_auth_required")
+
+    if not ids["cafe_id"] and ids["slug"]:
+        ids["cafe_id"] = _resolve_cafe_id(ids["slug"])
+    return _fetch_with_login(ids)
+
+
+# --------------------------------------------------------------------------
+# 본문 → 평문
+# --------------------------------------------------------------------------
+
+def html_to_text(src):
+    if not src:
+        return ""
+    t = re.sub(r"(?i)<\s*br\s*/?\s*>", "\n", src)
+    t = re.sub(r"(?i)</\s*(p|div|tr|li|h[1-6])\s*>", "\n", t)
+    t = re.sub(r"(?i)</\s*(td|th)\s*>", " / ", t)
+    t = re.sub(r"(?is)<\s*(script|style)[^>]*>.*?<\s*/\s*\1\s*>", " ", t)
+    t = re.sub(r"(?s)<[^>]+>", " ", t)
+    t = re.sub(r"\[\[\[CONTENT-ELEMENT-\d+\]\]\]", " ", t)
+    t = html_mod.unescape(t)
+    t = t.replace("\u00a0", " ").replace("\u200b", "")
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"\s*/\s*(/\s*)+", " / ", t)
+    t = re.sub(r"\n\s*\n\s*\n+", "\n\n", t)
+    return t.strip()
+
+
+def article_text(art):
+    body = html_to_text(art.get("content_html") or "")
+    if not body.strip() and art.get("content_text"):
+        body = html_to_text(art["content_text"])
+    return "\n".join(x for x in [art.get("title") or "", body] if x)
+
+
+# --------------------------------------------------------------------------
+# 필수고지정보 (중개대상물 표시)
+# --------------------------------------------------------------------------
+
+_DISCLOSURE_TITLES = (
+    "필수고지정보",
+    "필수 고지 정보",
+    "중개대상물표시",
+    "중개대상물 표시",
+    "매물고지정보",
+)
+
+# 표기 흔들림 → 화면에 보여줄 표준 라벨
+_DISCLOSURE_ALIASES = {
+    "소재지": "소재지",
+    "주소": "소재지",
+    "물건종류": "물건종류",
+    "건물종류": "물건종류",
+    "물건용도": "물건종류",
+    "용도": "물건종류",
+    "거래형태": "거래형태",
+    "거래종류": "거래형태",
+    "가격": "가격",
+    "매매가": "매매가",
+    "매매금액": "매매가",
+    "매도가": "매매가",
+    "보증금": "보증금",
+    "월세": "월세",
+    "초기투자금": "초기투자금",
+    "초투": "초기투자금",
+    "감정가": "감정가",
+    "감정평가액": "감정가",
+    "면적": "면적",
+    "대지지분": "대지지분",
+    "대지면적": "대지지분",
+    "전용면적": "전용면적",
+    "공급면적": "공급면적",
+    "건축면적": "건축면적",
+    "총층수": "총 층수",
+    "층수": "총 층수",
+    "해당층": "해당 층",
+    "입주가능일": "입주가능일",
+    "입주일": "입주가능일",
+    "사용승인일": "사용승인일",
+    "준공년월": "사용승인일",
+    "건축년도": "사용승인일",
+    "방욕실": "방/욕실",
+    "방·욕실": "방/욕실",
+    "방": "방/욕실",
+    "욕실": "방/욕실",
+    "주차수": "주차",
+    "주차": "주차",
+    "관리비": "관리비",
+    "방향": "방향",
+    "향": "방향",
+    "매물번호": "매물번호",
+    "확인일자": "확인일자",
+    "확인일": "확인일자",
+    "중개사무소": "중개사무소",
+    "중개업소": "중개사무소",
+    "등록번호": "등록번호",
+    "대표": "대표",
+    "대표자": "대표",
+    "연락처": "연락처",
+    "전화번호": "연락처",
+    "계약금": "계약금",
+    "중도금": "중도금",
+    "잔금": "잔금",
+    "융자금": "융자금",
+    "임대차": "임대차",
+    "광고대행여부": "광고대행 여부",
+    "비고": "비고",
+}
+
+# 표준 라벨 → 응답의 map 키
+_DISCLOSURE_KEYS = {
+    "소재지": "address",
+    "물건종류": "property_type",
+    "거래형태": "trade_type",
+    "가격": "price",
+    "매매가": "price",
+    "보증금": "deposit",
+    "월세": "monthly_rent",
+    "초기투자금": "chodu",
+    "감정가": "appraisal",
+    "면적": "area",
+    "대지지분": "land_area",
+    "전용면적": "exclusive_area",
+    "공급면적": "supply_area",
+    "건축면적": "building_area",
+    "총 층수": "floors",
+    "해당 층": "floor",
+    "입주가능일": "move_in",
+    "사용승인일": "approval_date",
+    "방/욕실": "rooms_baths",
+    "주차": "parking",
+    "관리비": "maintenance",
+    "방향": "direction",
+    "매물번호": "listing_no",
+    "확인일자": "confirm_date",
+    "중개사무소": "agency",
+    "등록번호": "reg_no",
+    "대표": "ceo",
+    "연락처": "phone",
+    "계약금": "contract",
+    "중도금": "middle",
+    "잔금": "balance",
+    "융자금": "loan",
+    "임대차": "lease",
+    "광고대행 여부": "ad_agency",
+    "비고": "note",
+}
+
+_COMPACT_LABELS = {re.sub(r"\s+", "", k): v for k, v in _DISCLOSURE_ALIASES.items()}
+
+
+def _clean_token(tok):
+    t = (tok or "").strip()
+    if t in ("-", "–", "—", "없음", "미정"):
+        return t
+    return t.strip("-–—•·:：|, ")
+
+
+# '가격'·'면적' 묶음 안에서만 하위 항목으로 남는 라벨
+_GROUP_SUBS = {
+    "매매가",
+    "보증금",
+    "월세",
+    "초기투자금",
+    "감정가",
+    "대지지분",
+    "전용면적",
+    "공급면적",
+    "건축면적",
+    "총 층수",
+}
+
+
+def parse_disclosures(text):
+    """본문의 '필수고지정보 / 중개대상물 표시' 블록을 읽는다.
+
+    실제 카페 매물 글은 아래처럼 '/'로 라벨과 값을 나열한다.
+        ■ 필수고지정보
+        서울 용산구 동빙고동 **  /
+        물건종류 / 단독주택 / 거래형태 / 매매 /
+        가격 / 매매가:420,000만원 / 초기투자금:220,000만원 /
+        면적 / 대지지분:75㎡ / 전용면적:80㎡ /
+    """
+    out = {"found": False, "title": "", "address": "", "items": [], "map": {}, "raw": ""}
+    src = text or ""
+    lines = src.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        compact = re.sub(r"[\s\[\]■□◆◇▶●]+", "", line)
+        if any(re.sub(r"\s+", "", t) in compact for t in _DISCLOSURE_TITLES):
+            start = i
+            break
+    if start is None:
+        return out
+
+    block = []
+    for line in lines[start: start + 40]:
+        if "CONTENT-ELEMENT" in line:
+            break
+        if not line.strip():
+            if block:
+                break
+            continue
+        block.append(line.strip())
+    if not block:
+        return out
+
+    raw = "\n".join(block)
+    body = raw
+    # 제목 토큰 제거
+    body = re.sub(
+        r"^.*?(?:필수\s*고지\s*정보|중개대상물\s*표시|매물\s*고지\s*정보)",
+        "",
+        body,
+        count=1,
+    )
+    body = re.sub(r"^[\s\]\)\}】>：:,\-–—]+", "", body)
+    body = body.replace("방/욕실", "방·욕실").replace("방 / 욕실", "방·욕실")
+    body = re.sub(r"\r", "", body)
+    body = re.sub(r"\n+", " / ", body)
+
+    tokens = [t for t in (_clean_token(x) for x in re.split(r"\s+/\s*|\s*/\s+", body)) if t]
+    if sum(1 for t in tokens if re.sub(r"\s+", "", t.split(":")[0]) in _COMPACT_LABELS) < 2:
+        # '/' 앞뒤 공백이 없는 글은 전체 '/'로 다시 나눈다.
+        tokens = [t for t in (_clean_token(x) for x in body.split("/")) if t]
+
+    items = []
+    address = ""
+    group = ""
+    pending = None  # 값이 기다리는 라벨
+    for tok in tokens:
+        if ":" in tok and not tok.endswith(":"):
+            key, val = tok.split(":", 1)
+            key = _clean_token(key)
+            val = _clean_token(val)
+            canon = _COMPACT_LABELS.get(re.sub(r"\s+", "", key))
+            if canon and val:
+                items.append({"label": canon, "value": val, "group": group})
+                if canon == "소재지" and not address:
+                    address = val
+                pending = None
+                continue
+            if group and val:
+                items.append({"label": key, "value": val, "group": group})
+                pending = None
+                continue
+
+        compact = re.sub(r"\s+", "", tok)
+        canon = _COMPACT_LABELS.get(compact)
+        if canon:
+            pending = canon
+            if canon in ("가격", "면적"):
+                group = canon
+            elif canon in _GROUP_SUBS:
+                if group not in ("가격", "면적"):
+                    group = ""
+            else:
+                group = ""
+            continue
+
+        val = tok
+        if pending:
+            items.append({"label": pending, "value": val, "group": group if pending not in ("가격", "면적") else pending})
+            if pending == "소재지" and not address:
+                address = val
+            pending = None
+        elif not address:
+            address = val
+        else:
+            items.append({"label": "", "value": val, "group": group})
+
+    if not items and not address:
+        return out
+
+    mapped = {}
+    for it in items:
+        key = _DISCLOSURE_KEYS.get(it["label"])
+        if key and it["value"] and key not in mapped:
+            mapped[key] = it["value"]
+    if address:
+        mapped.setdefault("address", address)
+
+    title_line = block[0]
+    return {
+        "found": True,
+        "title": "필수고지정보" if "고지" in title_line else "중개대상물 표시",
+        "address": address,
+        "items": items,
+        "map": mapped,
+        "raw": raw[:1200],
+    }
+
+
+# --------------------------------------------------------------------------
+# 금액 읽기
+# --------------------------------------------------------------------------
+
+_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
+_PART = re.compile("(" + _NUM + r")\s*(조|억|만원|천만원|만|천만|원)")
+_RANK = {"조": 4, "억": 3, "천만원": 2, "천만": 2, "만원": 1, "만": 1, "원": 0}
+
+
+def _part_to_eok(numstr, unit):
+    try:
+        n = float(numstr.replace(",", ""))
+    except ValueError:
+        return None
+    if unit == "조":
+        return n * 10000.0
+    if unit == "억":
+        return n
+    if unit in ("만원", "만"):
+        return n / 10000.0
+    if unit in ("천만원", "천만"):
+        return n / 10.0
+    if unit == "원":
+        return n / 100000000.0
+    return None
+
+
+def read_money(text, start, window=28):
+    """start 뒤 첫 금액을 읽는다. '7억 5,000만'처럼 이어지는 표기도 합산한다."""
+    m = _PART.search(text, start, start + window)
+    if not m:
+        return None
+    total = _part_to_eok(m.group(1), m.group(2))
+    if total is None:
+        return None
+    raw = text[m.start():m.end()]
+    rank = _RANK.get(m.group(2), 0)
+    pos = m.end()
+    for _ in range(2):
+        gap = re.match(r"[\s,·/+]{0,6}", text[pos:])
+        nxt = pos + (gap.end() if gap else 0)
+        m2 = _PART.match(text, nxt)
+        if not m2:
+            break
+        r2 = _RANK.get(m2.group(2), 0)
+        if r2 >= rank:
+            break
+        v2 = _part_to_eok(m2.group(1), m2.group(2))
+        if v2 is None:
+            break
+        total += v2
+        raw += " " + text[m2.start():m2.end()]
+        rank = r2
+        pos = m2.end()
+    return {"eok": round(total, 4), "raw": raw.strip()}
+
+
+def find_kw_money(text, patterns, window=28):
+    for pat in patterns:
+        for m in re.finditer(pat, text):
+            got = read_money(text, m.end(), window)
+            if got:
+                got["keyword"] = m.group(0)
+                got["at"] = m.start()
+                return got
+    return None
+
+
+def find_kw_pct(text, patterns):
+    for pat in patterns:
+        m = re.search(pat + r"\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*%", text)
+        if m:
+            return m.group(1)
+        m = re.search(pat + r"\s*[:：]?\s*(\d{2,3}(?:\.\d+)?)(?![\d.])", text)
+        if m:
+            return m.group(1)
+    return None
+
+
+# --------------------------------------------------------------------------
+# 이름 · 평형
+# --------------------------------------------------------------------------
+
+_ZONE_PATTERNS = [
+    r"([가-힣]{2,8}\s?\d{1,2}\s?(?:구역|지구))",
+    r"([가-힣]{2,8}\s?(?:구역|지구))",
+    r"([가-힣]{2,6}\s?\d{1,2}\s?동)",
+    r"([가-힣0-9]{2,14}\s?(?:아파트|타운|맨션|빌라|자이|래미안|힐스테이트|푸르지오|e편한세상|더샵|아이파크))",
+]
+
+_PROP_PAT = re.compile(r"\[\s*([^\[\]/\n]{2,14})\s*/\s*([^\[\]/\n]{1,10})\s*\]")
+
+
+def find_zone(*texts):
+    for t in texts:
+        if not t:
+            continue
+        for pat in _ZONE_PATTERNS:
+            m = re.search(pat, t)
+            if m:
+                if "구역" in m.group(1) or "지구" in m.group(1):
+                    return re.sub(r"\s+", "", m.group(1))
+                return re.sub(r"\s+", " ", m.group(1)).strip()
+    return ""
+
+
+def find_prop_type(*texts):
+    for t in texts:
+        if not t:
+            continue
+        m = _PROP_PAT.search(t)
+        if m:
+            kind = re.sub(r"\s+", "", m.group(1))
+            trade = re.sub(r"\s+", "", m.group(2))
+            return kind, trade
+    return "", ""
+
+
+def find_area(text):
+    if not text:
+        return ""
+    m = re.search(r"(\d{1,3}(?:\.\d+)?)\s*평", text)
+    if m:
+        return m.group(1) + "평"
+    m = re.search(
+        r"(?:전용|공급|대지|계약)\s*(?:면적)?\s*[:：]?\s*(\d{2,4}(?:\.\d+)?)\s*(?:㎡|m2|제곱미터)",
+        text,
+    )
+    if m:
+        return m.group(1) + "㎡"
+    m = re.search(r"(\d{2,4}(?:\.\d+)?)\s*(?:㎡|m2|제곱미터)", text)
+    if m:
+        return m.group(1) + "㎡"
+    return ""
+
+
+# --------------------------------------------------------------------------
+# 문구 → 매물 수치
+# --------------------------------------------------------------------------
+
+KW = {
+    "price": [r"매매가", r"매도가", r"매매금액", r"매매"],
+    "appraisal": [r"감정평가액", r"감정평가", r"감정가", r"감정가액", r"감정"],
+    "chodu": [r"초기투자금", r"초기투자비", r"초투금", r"초투"],
+    "deposit": [r"기보증금", r"임대보증금", r"전세보증금", r"보증금", r"전세"],
+    "union": [r"조합원\s*분양가", r"조합원가", r"분양가", r"분담금"],
+    "new": [r"신축\s*시세", r"입주권\s*시세", r"예상\s*시세", r"프리미엄"],
+}
+
+RATIO_KW = [r"추정\s*비례율", r"비례율"]
+
+
+def _eok_str(v):
+    if v is None:
+        return ""
+    v = round(float(v), 4)
+    if abs(v - round(v)) < 1e-9:
+        return str(int(round(v)))
+    s = ("%.4f" % v).rstrip("0").rstrip(".")
+    return s
+
+
+def _label(v):
+    if v is None:
+        return ""
+    return _eok_str(v) + "억"
+
+
+def _money_from_value(value):
+    if not value:
+        return None
+    return read_money(value, 0, min(len(value), 40))
+
+
+def extract(text, title=""):
+    """제목+본문에서 매물 수치를 뽑아 표준 dict 로 돌려준다."""
+    text = text or ""
+    body = text
+    head = (title or "").strip()
+
+    disc = parse_disclosures(body)
+
+    price = find_kw_money(body, KW["price"])
+    appraisal = find_kw_money(body, KW["appraisal"])
+    chodu = find_kw_money(body, KW["chodu"])
+    dep_explicit = find_kw_money(body, KW["deposit"])
+    union = find_kw_money(body, KW["union"])
+    newp = find_kw_money(body, KW["new"])
+    ratio = find_kw_pct(body, RATIO_KW)
+
+    warnings = []
+
+    p_val = price["eok"] if price else None
+    a_val = appraisal["eok"] if appraisal else None
+    c_val = chodu["eok"] if chodu else None
+    d_val = dep_explicit["eok"] if dep_explicit else None
+    u_val = union["eok"] if union else None
+    n_val = newp["eok"] if newp else None
+
+    # 필수고지정보 블록에만 적힌 숫자 보충
+    if disc.get("found"):
+        def disc_money(*labels):
+            for it in disc.get("items", []):
+                if it.get("label") in labels:
+                    got = _money_from_value(it.get("value"))
+                    if got:
+                        return got
+            return None
+
+        if p_val is None:
+            got = disc_money("매매가", "가격")
+            if got:
+                p_val = got["eok"]
+                price = got
+        if a_val is None:
+            got = disc_money("감정가")
+            if got:
+                a_val = got["eok"]
+                appraisal = got
+        if c_val is None:
+            got = disc_money("초기투자금")
+            if got:
+                c_val = got["eok"]
+                chodu = got
+        if d_val is None:
+            got = disc_money("보증금")
+            if got:
+                d_val = got["eok"]
+                dep_explicit = got
+        if u_val is None:
+            got = disc_money("조합원분양가", "분양가")
+            if got:
+                u_val = got["eok"]
+                union = got
+
+    # 키워드 없이 "42억/22억" 처럼만 적힌 제목을 위한 보조 규칙
+    guess_note = ""
+    if p_val is None and head:
+        found = []
+        for m in _PART.finditer(head):
+            v = _part_to_eok(m.group(1), m.group(2))
+            if v:
+                found.append(v)
+        if len(found) >= 2:
+            p_val = max(found)
+            if c_val is None:
+                c_val = min(found)
+            guess_note = "제목의 두 숫자 중 큰 값을 매매가로 넣었어요. 확인해 주세요."
+        elif len(found) == 1:
+            p_val = found[0]
+            guess_note = "매매가를 제목 숫자로 넣었어요. 확인해 주세요."
+    if guess_note:
+        warnings.append(guess_note)
+
+    # 기보증금: 초투가 있으면 매매가 - 초투로 역산, 없으면 기재된 보증금/전세 값.
+    deposit = None
+    deposit_from = ""
+    if p_val is not None and c_val is not None:
+        deposit = round(p_val - c_val, 4)
+        deposit_from = "초투 역산"
+        if deposit < 0:
+            deposit = None
+            deposit_from = ""
+            warnings.append("초투가 매매가보다 커서 기보증금을 역산하지 못했어요.")
+        elif d_val is not None and abs(d_val - deposit) > 0.05:
+            warnings.append(
+                "본문 보증금(%s)과 초투 역산(%s)이 달라요. 초투 기준으로 넣었어요."
+                % (_label(d_val), _label(deposit))
+            )
+    elif d_val is not None:
+        deposit = d_val
+        deposit_from = "본문 표기"
+
+    zone = find_zone(head, body)
+    kind, trade = find_prop_type(head, body)
+    if not kind and disc.get("map", {}).get("property_type"):
+        kind = disc["map"]["property_type"]
+    if not trade and disc.get("map", {}).get("trade_type"):
+        trade = disc["map"]["trade_type"]
+    area = find_area(head) or find_area(body)
+    if not area and disc.get("map", {}).get("exclusive_area"):
+        area = disc["map"]["exclusive_area"]
+
+    name = zone
+    if kind and kind not in zone:
+        name = (zone + " " + kind).strip() if zone else kind
+
+    ratio_out = ratio if ratio else "100"
+    if not ratio:
+        warnings.append("비례율이 없어 100%로 넣었어요. 현장에서 실제 고시로 바꿔 주세요.")
+    if p_val is None:
+        warnings.append("매매가를 찾지 못했어요. 직접 넣어 주세요.")
+    if a_val is None:
+        warnings.append("감정평가액을 찾지 못했어요. 직접 넣어 주세요.")
+    if not area:
+        warnings.append("평형을 찾지 못했어요.")
+
+    fields = {
+        "name": {"value": name, "raw": zone or kind},
+        "area": {"value": area, "raw": area},
+        "price": {"value": _eok_str(p_val), "raw": (price or {}).get("raw", "")},
+        "appraisal": {"value": _eok_str(a_val), "raw": (appraisal or {}).get("raw", "")},
+        "ratio": {"value": ratio_out, "raw": ratio or ""},
+        "deposit": {
+            "value": _eok_str(deposit),
+            "raw": (dep_explicit or chodu or {}).get("raw", ""),
+            "from": deposit_from,
+        },
+        "unionPrice": {"value": _eok_str(u_val), "raw": (union or {}).get("raw", "")},
+        "newPrice": {"value": _eok_str(n_val), "raw": (newp or {}).get("raw", "")},
+    }
+
+    state = {
+        "name": name,
+        "area": area,
+        "price": fields["price"]["value"],
+        "deposit": fields["deposit"]["value"],
+        "appraisal": fields["appraisal"]["value"],
+        "ratio": ratio_out,
+        "rightsMode": "ratio",
+        "rights": "",
+        "unionPrice": fields["unionPrice"]["value"],
+        "newPrice": fields["newPrice"]["value"],
+        "chips": None,
+        "presetId": None,
+    }
+
+    labels = {
+        "price": _label(p_val),
+        "appraisal": _label(a_val),
+        "chodu": _label(c_val),
+        "deposit": _label(deposit),
+        "unionPrice": _label(u_val),
+        "newPrice": _label(n_val),
+    }
+    eok = {
+        "price": p_val,
+        "appraisal": a_val,
+        "chodu": c_val,
+        "deposit": deposit,
+        "unionPrice": u_val,
+        "newPrice": n_val,
+    }
+
+    summary_parts = [x for x in [name, area] if x]
+    if labels["price"]:
+        summary_parts.append("매매 " + labels["price"])
+    if labels["appraisal"]:
+        summary_parts.append("감정가 " + labels["appraisal"])
+    if labels["chodu"]:
+        summary_parts.append("초투 " + labels["chodu"])
+    if labels["deposit"]:
+        summary_parts.append("기보증금 " + labels["deposit"])
+    if labels["unionPrice"]:
+        summary_parts.append("분양가 " + labels["unionPrice"])
+
+    filled = [
+        k
+        for k in ("name", "area", "price", "appraisal", "deposit", "unionPrice", "newPrice")
+        if fields[k]["value"]
+    ]
+    missing = [k for k in ("name", "price", "appraisal", "unionPrice") if not fields[k]["value"]]
+
+    return {
+        "state": state,
+        "fields": fields,
+        "eok": eok,
+        "labels": labels,
+        "summary": " · ".join(summary_parts),
+        "property_type": kind,
+        "trade_type": trade,
+        "filled": filled,
+        "missing": missing,
+        "warnings": warnings,
+        "disclosures": disc,
+        "source_text": text[:4000],
+    }
+
+
+# --------------------------------------------------------------------------
+# 이미지 OCR (키가 있을 때만)
+# --------------------------------------------------------------------------
+
+OCR_PROMPT = (
+    "이미지는 부동산 중개 매물 화면(중개 프로그램, 카카오톡, 네이버 카페) 캡처입니다. "
+    "화면에 보이는 글자와 숫자를 빠짐없이 그대로 옮겨 적으세요. "
+    "라벨과 값을 같은 줄에 유지하고, 표 구조는 줄바꿈으로 살리세요. "
+    "요약하거나 추측하지 말고, 보이지 않는 값은 쓰지 마세요. 텍스트만 출력하세요."
+)
+
+
+class OcrError(Exception):
+    def __init__(self, message, code="ocr_failed"):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+def _split_data_url(value):
+    m = re.match(r"^data:([\w./+-]+);base64,(.*)$", value or "", re.S | re.I)
+    if m:
+        return m.group(1), re.sub(r"\s+", "", m.group(2))
+    return None, re.sub(r"\s+", "", value or "")
+
+
+def _read_image_request():
+    """JSON(data URL/base64) 또는 multipart 파일 → (mime, base64)."""
+    mime, b64 = None, ""
+    if request.files:
+        f = request.files.get("image") or request.files.get("file")
+        if f is not None:
+            raw = f.read(MAX_IMAGE_BYTES + 1)
+            if len(raw) > MAX_IMAGE_BYTES:
+                raise OcrError("사진 용량이 너무 커요(10MB 이하). 다시 찍거나 줄여 주세요.", "image_too_large")
+            mime = f.mimetype or "image/jpeg"
+            b64 = base64.b64encode(raw).decode("ascii")
+    if not b64:
+        data = request.get_json(silent=True) or {}
+        value = data.get("image") or data.get("file") or data.get("data")
+        if not isinstance(value, str) or not value.strip():
+            raise OcrError("사진이 없어요. 매물 화면 사진을 첨부해 주세요.", "no_image")
+        mime, b64 = _split_data_url(value.strip())
+        if not mime:
+            mime = (data.get("mime") or "image/jpeg").strip()
+    if not b64:
+        raise OcrError("사진을 읽지 못했어요. 다시 첨부해 주세요.", "no_image")
+    approx = int(len(b64) * 3 / 4)
+    if approx > MAX_IMAGE_BYTES:
+        raise OcrError("사진 용량이 너무 커요(10MB 이하). 다시 찍거나 줄여 주세요.", "image_too_large")
+    if not mime.startswith("image/"):
+        raise OcrError("이미지 파일이 아니에요(JPG·PNG).", "bad_image_type")
+    return mime, b64
+
+
+def _ocr_openai(mime, b64):
+    key = os.environ.get("OPENAI_API_KEY")
+    model = os.environ.get("OPENAI_VISION_MODEL", "gpt-4o-mini")
+    payload = {
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": OCR_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:%s;base64,%s" % (mime, b64), "detail": "high"},
+                    },
+                ],
+            }
+        ],
+        "max_tokens": 2500,
+        "temperature": 0,
+    }
+    try:
+        r = requests.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+            json=payload,
+            timeout=OCR_TIMEOUT,
+        )
+    except requests.exceptions.Timeout:
+        raise OcrError("사진 인식이 오래 걸려 중단했어요. 잠시 뒤 다시 시도해 주세요.", "ocr_timeout")
+    except requests.exceptions.RequestException:
+        raise OcrError("이미지 인식 서버에 연결하지 못했어요.", "ocr_network")
+    if r.status_code >= 400:
+        detail = ""
+        try:
+            detail = ((r.json() or {}).get("error") or {}).get("message") or ""
+        except ValueError:
+            detail = (r.text or "")[:200]
+        raise OcrError(
+            "이미지 인식 API가 오류를 돌려줬어요(%s). %s" % (r.status_code, detail[:180]),
+            "ocr_failed",
+        )
+    try:
+        data = r.json()
+        return (data["choices"][0]["message"]["content"] or "").strip(), model
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise OcrError("이미지 인식 결과를 읽지 못했어요.", "ocr_failed")
+
+
+def _ocr_gemini(mime, b64):
+    key = os.environ.get("GEMINI_API_KEY")
+    model = os.environ.get("GEMINI_VISION_MODEL", "gemini-2.5-flash")
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s"
+        % (quote(model, safe=""), quote(key, safe=""))
+    )
+    payload = {
+        "contents": [
+            {"parts": [{"text": OCR_PROMPT}, {"inline_data": {"mime_type": mime, "data": b64}}]}
+        ],
+        "generationConfig": {"temperature": 0, "maxOutputTokens": 2500},
+    }
+    try:
+        r = requests.post(url, json=payload, timeout=OCR_TIMEOUT)
+    except requests.exceptions.Timeout:
+        raise OcrError("사진 인식이 오래 걸려 중단했어요. 잠시 뒤 다시 시도해 주세요.", "ocr_timeout")
+    except requests.exceptions.RequestException:
+        raise OcrError("이미지 인식 서버에 연결하지 못했어요.", "ocr_network")
+    if r.status_code >= 400:
+        detail = ""
+        try:
+            detail = ((r.json() or {}).get("error") or {}).get("message") or ""
+        except ValueError:
+            detail = (r.text or "")[:200]
+        raise OcrError(
+            "이미지 인식 API가 오류를 돌려줬어요(%s). %s" % (r.status_code, detail[:180]),
+            "ocr_failed",
+        )
+    try:
+        data = r.json()
+        parts = data["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts).strip(), model
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise OcrError("이미지 인식 결과를 읽지 못했어요.", "ocr_failed")
+
+
+def run_ocr(provider, mime, b64):
+    if provider == "openai":
+        return _ocr_openai(mime, b64)
+    return _ocr_gemini(mime, b64)
+
+
+OCR_MISSING_MSG = (
+    "사진 자동 인식(OCR)이 아직 설정되지 않았어요. 서버 환경변수에 "
+    "OPENAI_API_KEY 또는 GEMINI_API_KEY를 넣으면 켜집니다.\n"
+    "지금은 카페 링크나 매물 문구 붙여넣기로 채워 주세요."
+)
+
+
+# --------------------------------------------------------------------------
+# 라우트
+# --------------------------------------------------------------------------
+
+@app.get("/")
+def index():
+    return app.send_static_file("index.html")
+
+
+@app.get("/api/health")
+def health():
+    provider = ocr_provider()
+    return jsonify(
+        ok=True,
+        service="tumi-simulator-web",
+        version=APP_VERSION,
+        cafe_auth_configured=cafe_auth_configured(),
+        cafe_cookie_configured=bool(os.environ.get("NAVER_COOKIE")),
+        ocr_configured=bool(provider),
+        ocr_provider=provider,
+        server_time=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime(
+            "%Y-%m-%d %H:%M:%S KST"
+        ),
+    )
+
+
+@app.get("/api/load")
+def load():
+    """예전 미니앱이 쓰던 상태 확인 주소(호환용)."""
+    provider = ocr_provider()
+    return jsonify(
+        ok=True,
+        cafe_fetch=True,
+        cafe_auth_configured=cafe_auth_configured(),
+        ocr_ready=bool(provider),
+        ocr_provider=provider,
+        version=2,
+    )
+
+
+@app.post("/api/parse-cafe")
+def parse_cafe():
+    if rate_limited():
+        return (
+            jsonify(ok=False, code="rate_limited", error="요청이 너무 많아요. 1분 뒤 다시 시도해 주세요."),
+            429,
+        )
+    data = request.get_json(silent=True) or {}
+    url = (data.get("url") or "").strip()
+    if not url:
+        return jsonify(ok=False, code="no_url", error="카페 링크를 먼저 넣어 주세요.")
+
+    try:
+        art = fetch_article(url)
+    except CafeError as e:
+        return jsonify(
+            ok=False, code=e.code, error=e.message, auth_configured=auth_available()
+        ), e.status
+    except Exception as e:  # noqa: BLE001 — 화면에는 한 줄 사유만
+        return jsonify(
+            ok=False, code="failed", error="링크를 읽지 못했어요.(%s)" % type(e).__name__
+        )
+
+    text = article_text(art)
+    parsed = extract(text, art["title"])
+    cafe = {
+        "title": art["title"],
+        "writer": art["writer"],
+        "menu": art["menu"],
+        "write_date": art["write_date"],
+        "cafe_slug": art["cafe_slug"],
+        "cafe_id": art["cafe_id"],
+        "article_id": art["article_id"],
+        "url": art["url"],
+        "via": art.get("via", ""),
+    }
+    out = {"ok": True, "source": "cafe", "cafe": cafe}
+    out.update(parsed)
+    out["state"]["_source"] = "cafe"
+    return jsonify(out)
+
+
+@app.post("/api/parse-text")
+def parse_text():
+    if rate_limited():
+        return (
+            jsonify(ok=False, code="rate_limited", error="요청이 너무 많아요. 1분 뒤 다시 시도해 주세요."),
+            429,
+        )
+    data = request.get_json(silent=True) or {}
+    text = (data.get("text") or "").strip()
+    if not text:
+        return jsonify(ok=False, code="no_text", error="붙여넣은 문구가 비어 있어요.")
+
+    raw = html_to_text(text) if "<" in text and ">" in text else text
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    title = lines[0][:120] if lines else ""
+    parsed = extract(raw, title)
+    if not parsed["fields"]["name"]["value"] and title:
+        guess = re.sub(r"[\[\]★☆■●▶·,/|]+", " ", title)
+        guess = re.sub(r"\s+", " ", guess).strip()
+        parsed["fields"]["name"]["value"] = guess[:40]
+        parsed["state"]["name"] = guess[:40]
+        parsed["warnings"] = [w for w in parsed["warnings"] if "구역" not in w]
+    parsed["state"]["_source"] = "text"
+    out = {"ok": True, "source": "text"}
+    out.update(parsed)
+    return jsonify(out)
+
+
+@app.post("/api/parse-image")
+def parse_image():
+    if rate_limited():
+        return (
+            jsonify(ok=False, code="rate_limited", error="요청이 너무 많아요. 1분 뒤 다시 시도해 주세요."),
+            429,
+        )
+    try:
+        mime, b64 = _read_image_request()
+    except OcrError as e:
+        return jsonify(ok=False, code=e.code, error=e.message)
+
+    provider = ocr_provider()
+    if not provider:
+        return jsonify(ok=False, code="ocr_not_configured", error=OCR_MISSING_MSG)
+
+    try:
+        text, model = run_ocr(provider, mime, b64)
+    except OcrError as e:
+        return jsonify(ok=False, code=e.code, error=e.message)
+
+    if not text.strip():
+        return jsonify(
+            ok=False,
+            code="ocr_empty",
+            error="사진에서 글자를 읽지 못했어요. 화면이 잘 보이게 다시 찍어 주세요.",
+        )
+
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    title = lines[0][:120] if lines else ""
+    parsed = extract(text, title)
+    parsed["state"]["_source"] = "image"
+    out = {
+        "ok": True,
+        "source": "image",
+        "ocr": {"provider": provider, "model": model, "chars": len(text)},
+        "ocr_text": text[:4000],
+    }
+    out.update(parsed)
+    return jsonify(out)
+
+
+@app.errorhandler(413)
+def too_large(_e):
+    return jsonify(ok=False, code="too_large", error="첨부가 너무 커요. 10MB 이하로 줄여 주세요."), 413
+
+
+@app.before_request
+def access_gate():
+    """APP_USERNAME·APP_PASSWORD 가 설정된 경우에만 기본 인증을 요구한다."""
+    if request.path == "/api/health":
+        return None  # 배포 서비스의 상태 체크는 열어 둔다
+    user = os.environ.get("APP_USERNAME") or ""
+    password = os.environ.get("APP_PASSWORD") or ""
+    if not (user and password):
+        return None
+    a = request.authorization
+    if (
+        a
+        and hmac.compare_digest((a.username or ""), user)
+        and hmac.compare_digest((a.password or ""), password)
+    ):
+        return None
+    if request.path.startswith("/api/"):
+        resp = jsonify(ok=False, code="unauthorized", error="접속 비밀번호가 필요합니다.")
+        resp.status_code = 401
+    else:
+        resp = app.response_class("접속 비밀번호가 필요합니다.", status=401)
+    resp.headers["WWW-Authenticate"] = 'Basic realm="TUMI Simulator"'
+    return resp
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
+    if request.path.startswith("/api/") or request.path == "/":
+        resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, debug=False)

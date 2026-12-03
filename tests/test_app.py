@@ -1,0 +1,357 @@
+# -*- coding: utf-8 -*-
+"""tumi-simulator-web 로컬 검증 테스트.
+
+실행:
+    cd work/tumi-simulator-web
+    python3 -m unittest discover -s tests -v
+
+네이버 실서버 조회까지 확인하려면(선택):
+    LIVE_TEST=1 python3 -m unittest tests.test_app.LiveNetworkTest -v
+"""
+
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import app as sim  # noqa: E402
+
+
+HANNAM_BODY = """
+[단독주택/매매] ★ 급매 ★ 한남5구역 46평
+매매42억
+감정가20억
+초투22억
+
+그밖에 다양한 매물 보유중~
+자세한 사항은 언제든지 연락주세요
+한남뉴타운 담당 : 김지영 이사
+010-9062-4474
+
+■ 필수고지정보
+   서울 용산구 동빙고동 **  /
+ 물건종류 /   단독주택 /  거래형태 /   매매 /
+ 가격 /   매매가:420,000만원 / 초기투자금:220,000만원 /
+ 면적 /   대지지분:75㎡ / 전용면적:80㎡ /
+ 총 층수 /   1층 /
+ 입주가능일 /   협의  /  사용승인일 /   1992  /
+ 방/욕실 /   -  /  주차수 /  0대(유료) /
+ 관리비 /   0 만원 /  방향 /  동  /
+"""
+
+Macheon_TEXT = """마천2구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 감정 6억 / 비례율 101.26%"""
+
+FAKE_ARTICLE = {
+    "title": "[단독주택/매매] ★급매★ 한남5구역 46평 매매42억/초투22억",
+    "content_html": "<p>" + HANNAM_BODY.replace("\n", "<br>") + "</p>",
+    "content_text": "",
+    "write_date": "2026.12.02",
+    "menu": "한남뉴타운",
+    "writer": "투미시스템 관리",
+    "cafe_id": "26526004",
+    "article_id": "46180",
+    "cafe_slug": "real9990",
+    "url": "https://m.cafe.naver.com/real9990/46180?art=TEST",
+    "via": "share_token",
+}
+
+
+class ExtractTest(unittest.TestCase):
+    def test_price_appraisal_chodu_and_deposit(self):
+        parsed = sim.extract(Macheon_TEXT, "마천2구역 84㎡")
+        self.assertEqual(parsed["state"]["price"], "7.5")
+        self.assertEqual(parsed["state"]["appraisal"], "6")
+        self.assertEqual(parsed["state"]["ratio"], "101.26")
+        # 기보증금 = 매매가 - 초투 = 0.7억
+        self.assertEqual(parsed["state"]["deposit"], "0.7")
+        self.assertEqual(parsed["fields"]["deposit"]["from"], "초투 역산")
+        self.assertIn("마천2구역", parsed["state"]["name"])
+
+    def test_money_notation_variants(self):
+        got = sim.read_money("매매가 7억 5,000만원", 3)
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(got["eok"], 7.5, places=4)
+        got2 = sim.read_money("매매 75000", 2)  # 단위 없는 숫자는 읽지 않는다
+        self.assertIsNone(got2)
+
+    def test_title_only_two_numbers(self):
+        parsed = sim.extract("한남5구역 46평 매매42억/초투22억", "한남5구역 46평 매매42억/초투22억")
+        self.assertEqual(parsed["state"]["price"], "42")
+        self.assertEqual(parsed["state"]["deposit"], "20")
+        self.assertIn("46평", parsed["state"]["area"])
+        self.assertEqual(parsed["property_type"], "")  # 본문에 [종류/거래] 표기가 없음
+
+    def test_ratio_defaults_to_100_with_warning(self):
+        parsed = sim.extract(HANNAM_BODY, "한남5구역 46평")
+        self.assertEqual(parsed["state"]["ratio"], "100")
+        self.assertTrue(any("100%" in w for w in parsed["warnings"]))
+
+    def test_disclosure_only_numbers_fill_state(self):
+        text = """필수고지정보
+        서울 송파구 마천동 1-1 /
+        물건종류 / 단독주택 / 거래형태 / 매매 /
+        가격 / 매매가:8억 / 초기투자금:3억 / 감정가:3억 /
+        """
+        parsed = sim.extract(text, "")
+        self.assertEqual(parsed["state"]["price"], "8")
+        self.assertEqual(parsed["state"]["appraisal"], "3")
+        self.assertEqual(parsed["state"]["deposit"], "5")
+        self.assertEqual(parsed["property_type"], "단독주택")
+        self.assertEqual(parsed["trade_type"], "매매")
+
+    def test_html_to_text_keeps_slash_layout(self):
+        out = sim.html_to_text("<p>물건종류 / 단독주택</p><p>가격 / 매매가:8억</p>")
+        self.assertIn("물건종류 / 단독주택", out)
+        self.assertIn("가격 / 매매가:8억", out)
+
+
+class DisclosureTest(unittest.TestCase):
+    def test_real_block(self):
+        d = sim.parse_disclosures(HANNAM_BODY)
+        self.assertTrue(d["found"])
+        self.assertEqual(d["address"], "서울 용산구 동빙고동 **")
+        self.assertEqual(d["map"]["property_type"], "단독주택")
+        self.assertEqual(d["map"]["trade_type"], "매매")
+        self.assertEqual(d["map"]["price"], "420,000만원")
+        self.assertEqual(d["map"]["chodu"], "220,000만원")
+        self.assertEqual(d["map"]["land_area"], "75㎡")
+        self.assertEqual(d["map"]["exclusive_area"], "80㎡")
+        self.assertEqual(d["map"]["move_in"], "협의")
+        self.assertEqual(d["map"]["parking"], "0대(유료)")
+        labels = [i["label"] for i in d["items"]]
+        self.assertIn("매매가", labels)
+        self.assertIn("초기투자금", labels)
+
+    def test_absent(self):
+        d = sim.parse_disclosures("그냥 매물 소개 글입니다. 매매 7억.")
+        self.assertFalse(d["found"])
+        self.assertEqual(d["items"], [])
+
+    def test_compact_slashes_and_alt_title(self):
+        text = """[중개대상물 표시]
+        부산 해운대구 우동 123
+        물건종류/아파트/거래형태/매매/가격/매매가:9억/보증금:2억/면적/전용면적:84㎡
+        """
+        d = sim.parse_disclosures(text)
+        self.assertTrue(d["found"])
+        self.assertEqual(d["map"]["property_type"], "아파트")
+        self.assertEqual(d["map"]["price"], "9억")
+        self.assertEqual(d["map"]["deposit"], "2억")
+        self.assertEqual(d["map"]["exclusive_area"], "84㎡")
+
+    def test_group_does_not_leak(self):
+        d = sim.parse_disclosures(HANNAM_BODY)
+        groups = {i["label"]: i["group"] for i in d["items"]}
+        self.assertEqual(groups.get("매매가"), "가격")
+        self.assertEqual(groups.get("전용면적"), "면적")
+        self.assertEqual(groups.get("입주가능일"), "")
+        self.assertEqual(groups.get("방향"), "")
+
+
+class IdentifyTest(unittest.TestCase):
+    def test_share_link_redirect_form(self):
+        ids = sim._identify(
+            "https://m.cafe.naver.com/real9990/46180?art=abc.def.ghi"
+        )
+        self.assertEqual(ids["slug"], "real9990")
+        self.assertEqual(ids["article_id"], "46180")
+        self.assertEqual(ids["art"], "abc.def.ghi")
+
+    def test_numeric_cafe_path(self):
+        ids = sim._identify(
+            "https://m.cafe.naver.com/ca-fe/web/cafes/26526004/articles/46180"
+        )
+        self.assertEqual(ids["cafe_id"], "26526004")
+        self.assertEqual(ids["article_id"], "46180")
+
+    def test_pc_short_path(self):
+        ids = sim._identify("https://cafe.naver.com/real9990/46180")
+        self.assertEqual(ids["slug"], "real9990")
+        self.assertEqual(ids["article_id"], "46180")
+        self.assertIsNone(ids["art"])
+
+    def test_article_read_nhn(self):
+        ids = sim._identify(
+            "https://cafe.naver.com/ArticleRead.nhn?clubid=26526004&articleid=46180"
+        )
+        self.assertEqual(ids["cafe_id"], "26526004")
+        self.assertEqual(ids["article_id"], "46180")
+
+
+class RouteTest(unittest.TestCase):
+    def setUp(self):
+        self.client = sim.app.test_client()
+
+    def test_health(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NAVER_NID_AUT", None)
+            os.environ.pop("NAVER_NID_SES", None)
+            j = self.client.get("/api/health").get_json()
+        self.assertTrue(j["ok"])
+        self.assertFalse(j["cafe_auth_configured"])
+        self.assertIn("version", j)
+        self.assertIn("ocr_configured", j)
+
+    def test_health_with_cookie_env(self):
+        with mock.patch.dict(
+            os.environ, {"NAVER_NID_AUT": "a", "NAVER_NID_SES": "b"}, clear=False
+        ):
+            j = self.client.get("/api/health").get_json()
+        self.assertTrue(j["cafe_auth_configured"])
+
+    def test_access_gate_optional(self):
+        with mock.patch.dict(
+            os.environ, {"APP_USERNAME": "tumi", "APP_PASSWORD": "pw123!"}, clear=False
+        ):
+            self.assertEqual(self.client.get("/").status_code, 401)
+            self.assertEqual(
+                self.client.post("/api/parse-text", json={"text": Macheon_TEXT}).status_code,
+                401,
+            )
+            import base64 as _b64
+
+            token = _b64.b64encode(b"tumi:pw123!").decode()
+            ok = self.client.get("/", headers={"Authorization": "Basic " + token})
+            self.assertEqual(ok.status_code, 200)
+            # 상태 체크는 인증 없이도 열린다
+            self.assertEqual(self.client.get("/api/health").status_code, 200)
+
+    def test_index_served_and_standalone(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        html = r.get_data(as_text=True)
+        self.assertIn("TUMI", html)
+        self.assertIn("매물 자동 채우기", html)
+        self.assertNotIn("prompt:", html)
+        self.assertNotIn("자비스", html)
+        self.assertIn("api/parse-cafe", html)
+        self.assertIn("api/parse-image", html)
+        self.assertEqual(r.headers.get("X-Robots-Tag"), "noindex, nofollow")
+
+    def test_parse_text(self):
+        j = self.client.post("/api/parse-text", json={"text": Macheon_TEXT}).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["source"], "text")
+        self.assertEqual(j["state"]["price"], "7.5")
+        self.assertEqual(j["state"]["_source"], "text")
+
+    def test_parse_text_empty(self):
+        j = self.client.post("/api/parse-text", json={"text": "  "}).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "no_text")
+
+    def test_parse_text_from_html(self):
+        html = "<p>마천2구역 84㎡</p><p>매매 7.5억 / 초투 6.8억 / 감정 6억</p>"
+        j = self.client.post("/api/parse-text", json={"text": html}).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["state"]["price"], "7.5")
+        self.assertEqual(j["state"]["deposit"], "0.7")
+
+    def test_parse_cafe_empty(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NAVER_NID_AUT", None)
+            os.environ.pop("NAVER_NID_SES", None)
+            os.environ.pop("NAVER_COOKIE", None)
+            j = self.client.post("/api/parse-cafe", json={"url": ""}).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "no_url")
+
+    def test_parse_cafe_rejects_other_hosts(self):
+        j = self.client.post(
+            "/api/parse-cafe", json={"url": "https://example.com/real9990/46180"}
+        ).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "not_cafe")
+
+    def test_parse_cafe_general_link_without_cookie(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NAVER_NID_AUT", None)
+            os.environ.pop("NAVER_NID_SES", None)
+            os.environ.pop("NAVER_COOKIE", None)
+            j = self.client.post(
+                "/api/parse-cafe", json={"url": "https://cafe.naver.com/real9990/46180"}
+            ).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "cafe_auth_required")
+        self.assertIn("NAVER_NID_AUT", j["error"])
+        self.assertIn("naver.me", j["error"])
+
+    def test_parse_cafe_mocked_share_token(self):
+        with mock.patch.object(sim, "fetch_article", return_value=dict(FAKE_ARTICLE)):
+            j = self.client.post(
+                "/api/parse-cafe", json={"url": "https://naver.me/5kPbjchk"}
+            ).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["source"], "cafe")
+        self.assertEqual(j["cafe"]["article_id"], "46180")
+        self.assertEqual(j["state"]["price"], "42")
+        self.assertEqual(j["state"]["appraisal"], "20")
+        self.assertEqual(j["state"]["deposit"], "20")
+        self.assertTrue(j["disclosures"]["found"])
+        self.assertEqual(j["disclosures"]["map"]["property_type"], "단독주택")
+
+    def test_parse_image_without_file(self):
+        j = self.client.post("/api/parse-image", json={}).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "no_image")
+
+    def test_parse_image_without_key(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OPENAI_API_KEY", None)
+            os.environ.pop("GEMINI_API_KEY", None)
+            j = self.client.post(
+                "/api/parse-image", json={"image": "data:image/png;base64,AAAA"}
+            ).get_json()
+        self.assertFalse(j["ok"])
+        self.assertEqual(j["code"], "ocr_not_configured")
+
+    def test_parse_image_mocked_ocr(self):
+        with mock.patch.object(sim, "ocr_provider", return_value="openai"), mock.patch.object(
+            sim, "run_ocr", return_value=(HANNAM_BODY, "gpt-4o-mini")
+        ):
+            j = self.client.post(
+                "/api/parse-image", json={"image": "data:image/png;base64,AAAA"}
+            ).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["source"], "image")
+        self.assertEqual(j["state"]["price"], "42")
+        self.assertEqual(j["ocr"]["provider"], "openai")
+        self.assertTrue(j["disclosures"]["found"])
+
+    def test_parse_image_multipart(self):
+        import io as _io
+
+        data = {"image": (_io.BytesIO(b"\x89PNG\r\n\x1a\n fake"), "shot.png")}
+        with mock.patch.object(sim, "ocr_provider", return_value="gemini"), mock.patch.object(
+            sim, "run_ocr", return_value=(Macheon_TEXT, "gemini-2.5-flash")
+        ) as run:
+            j = self.client.post(
+                "/api/parse-image", data=data, content_type="multipart/form-data"
+            ).get_json()
+        self.assertTrue(j["ok"])
+        self.assertEqual(j["state"]["price"], "7.5")
+        self.assertEqual(j["ocr"]["provider"], "gemini")
+        self.assertEqual(run.call_args[0][0], "gemini")
+        self.assertEqual(run.call_args[0][1], "image/png")
+
+
+class LiveNetworkTest(unittest.TestCase):
+    """실제 네이버 공유 링크(로그인 불필요)로 확인. LIVE_TEST=1 일 때만."""
+
+    @unittest.skipUnless(os.environ.get("LIVE_TEST") == "1", "LIVE_TEST=1 일 때만 실행")
+    def test_share_link(self):
+        client = sim.app.test_client()
+        j = client.post(
+            "/api/parse-cafe", json={"url": "https://naver.me/5kPbjchk"}
+        ).get_json()
+        self.assertTrue(j["ok"], j.get("error"))
+        self.assertEqual(j["source"], "cafe")
+        self.assertTrue(j["cafe"]["title"])
+        self.assertTrue(j["disclosures"]["found"])
+        self.assertNotEqual(j["state"]["price"], "")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

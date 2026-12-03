@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: tumi-simulator
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 2 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      # 네이버 카페 로그인 쿠키 (일반 카페 주소를 읽을 때만 필요)
+      - key: NAVER_NID_AUT
+        sync: false
+      - key: NAVER_NID_SES
+        sync: false
+      # NID_AUT/NID_SES 대신 쿠키 문자열 전체를 넣어도 됩니다.
+      - key: NAVER_COOKIE
+        sync: false
+      # 화면 사진 OCR — 둘 중 하나만 있으면 켜집니다.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: RATE_LIMIT_PER_MIN
+        value: "90"
+      # 사이트 전체 기본 인증 (직원만 쓰게 하려면 설정)
+      - key: APP_USERNAME
+        sync: false
+      - key: APP_PASSWORD
+        sync: false

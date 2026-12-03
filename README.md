@@ -1,0 +1,111 @@
+# TUMI 재개발 매수 시뮬레이터 — 독립 웹사이트 패키지
+
+피클(Pickle) 없이 어디서나 돌아가는 웹사이트입니다. 대표님과 직원분들이 브라우저 주소(`https://…`)로 접속해 쓰고, 화면 구성·계산식·브랜드 톤은 기존 미니앱 `mini-apps/meeting-simulator/` 그대로입니다.
+
+- 카페 매물 링크(`naver.me/…` 공유 링크 또는 `cafe.naver.com/…` 주소)를 넣으면 제목·본문·**필수 고지정보**를 읽어 숫자를 채웁니다.
+- SFA·카톡 매물 문구를 붙여넣어도 같은 규칙으로 읽습니다.
+- SFA 화면 사진은 서버에 OCR 키(`OPENAI_API_KEY` 또는 `GEMINI_API_KEY`)가 있으면 읽습니다.
+- 계산 결과 카드는 캡처 모드·인쇄(PDF 저장)·카톡 요약 복사를 지원합니다.
+- 저장한 매물과 현재 조건은 각 브라우저의 `localStorage`에 남습니다(서버 저장 없음).
+
+## 폴더 구성
+
+```
+tumi-simulator-web/
+├─ app.py               Flask 앱 (Gunicorn 호환)
+├─ static/index.html    화면 (반응형, localStorage 사용)
+├─ tests/test_app.py    로컬 검증 테스트 (unittest)
+├─ requirements.txt     flask · requests · gunicorn
+├─ render.yaml          Render Blueprint
+├─ Dockerfile           Docker 배포용
+├─ Procfile             Heroku/Railway 등 Procfile 지원 서비스용
+├─ .env.example         환경변수 예시
+└─ .gitignore
+```
+
+## 로컬 실행
+
+```bash
+cd work/tumi-simulator-web
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python3 app.py            # http://127.0.0.1:5000
+```
+
+운영과 동일하게 띄우려면:
+
+```bash
+gunicorn app:app --workers 2 --threads 4 --timeout 120 --bind 0.0.0.0:8000
+```
+
+## 환경변수
+
+| 이름 | 필수 | 설명 |
+| --- | --- | --- |
+| `NAVER_NID_AUT`, `NAVER_NID_SES` | 선택 | 네이버 로그인 쿠키. **일반 카페 주소**(`cafe.naver.com/real9990/46180`)를 읽을 때 필요합니다. 없으면 공유 링크(`naver.me/…`)만 동작합니다. |
+| `NAVER_COOKIE` | 선택 | 위 두 쿠키 대신 `NID_AUT=…; NID_SES=…` 문자열 전체를 넣어도 됩니다. |
+| `OPENAI_API_KEY` | 선택 | 화면 사진 OCR(OpenAI). 모델은 `OPENAI_VISION_MODEL`(기본 `gpt-4o-mini`). |
+| `GEMINI_API_KEY` | 선택 | 화면 사진 OCR(Google). 모델은 `GEMINI_VISION_MODEL`(기본 `gemini-2.5-flash`). |
+| `RATE_LIMIT_PER_MIN` | 선택 | IP별 1분 요청 제한(기본 90, 0이면 해제). |
+| `APP_USERNAME`, `APP_PASSWORD` | 선택 | 둘 다 넣으면 사이트 전체에 브라우저 기본 인증(아이디·비밀번호 창)이 걸립니다. 직원에게만 주소를 쓰게 하려면 설정하세요. `/api/health`는 배포 서비스 상태 체크를 위해 열려 있습니다. |
+| `PORT` | 선택 | 로컬 실행 포트(기본 5000). 배포 서비스는 자동 주입합니다. |
+
+### 네이버 카페 쿠키 넣는 법
+
+1. PC 브라우저에서 네이버에 로그인하고 카페 가입 계정으로 들어갑니다.
+2. 개발자도구(F12) → **Application → Cookies → `https://www.naver.com`**.
+3. `NID_AUT`, `NID_SES` 값을 복사해 서버 환경변수에 넣습니다.
+4. 쿠키는 오래 쓰면 만료됩니다. 일반 카페 주소가 갑자기 `login_required`로 실패하면 같은 방법으로 새 값을 넣습니다.
+
+> 쿠키는 개인 계정 권한입니다. HTML·깃허브에 절대 넣지 말고, 배포 서비스의 환경변수(Secret)로만 넣으세요.
+
+## 배포
+
+### Render (가장 빠름)
+
+1. 이 폴더를 깃허브 저장소에 올립니다.
+2. Render → **New → Blueprint** → 저장소 선택. `render.yaml`을 읽어 서비스가 만들어집니다.
+3. Environment에서 `NAVER_NID_AUT`·`NAVER_NID_SES`(또는 `NAVER_COOKIE`), 필요하면 OCR 키를 입력합니다.
+4. 배포 후 `https://<서비스>.onrender.com` 접속, `/api/health`에서 설정 상태를 확인합니다.
+
+### Docker
+
+```bash
+docker build -t tumi-simulator .
+docker run -p 8000:8000 -e NAVER_NID_AUT=... -e NAVER_NID_SES=... tumi-simulator
+```
+
+## API
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| GET | `/` | 화면(`static/index.html`) |
+| GET | `/api/health` | 상태. `cafe_auth_configured`, `ocr_configured`, `ocr_provider`, `version` |
+| GET | `/api/load` | 예전 미니앱 호환용 상태 확인 |
+| POST | `/api/parse-cafe` | `{"url": "..."}` → 제목·본문·필수고지정보·매물 수치 |
+| POST | `/api/parse-text` | `{"text": "..."}` → 매물 수치 |
+| POST | `/api/parse-image` | `{"image": "data:image/jpeg;base64,..."}` 또는 multipart `image` 파일 → OCR 후 매물 수치 |
+
+카페 글 읽기 경로:
+
+- `art=` 공유 토큰이 있는 주소(`naver.me/…` 포함) → **로그인 없이** 조회
+- 일반 카페 주소 → 서버의 네이버 로그인 쿠키로 `article.cafe.naver.com` · `apis.naver.com` · 모바일/PC 웹을 차례로 조회
+- 쿠키가 없으면 화면에 "공유 링크를 넣어 주세요" 안내를 돌려줍니다.
+
+## 테스트
+
+```bash
+cd work/tumi-simulator-web
+python3 -m unittest discover -s tests -v
+
+# 실제 네이버 공유 링크까지 확인 (네트워크 필요)
+LIVE_TEST=1 python3 -m unittest tests.test_app.LiveNetworkTest -v
+```
+
+## 보안·운영 메모
+
+- 공개 주소이므로 링크를 모르는 사람에게 공유하지 마세요. 요청 제한(`RATE_LIMIT_PER_MIN`)이 켜져 있습니다.
+- `APP_USERNAME`·`APP_PASSWORD`를 넣으면 사이트 전체에 기본 인증이 걸립니다. 검색 노출 방지를 위해 모든 응답에 `noindex` 헤더와 메타 태그가 붙습니다.
+- 서버에는 매물 데이터를 저장하지 않습니다. 저장은 각자 브라우저에만 남습니다.
+- OCR 키가 없으면 사진 기능만 "키 미설정" 안내를 냅니다. 링크·문구 채우기는 키 없이도 동작합니다.
+- 문의: 투미재개발부동산중개법인 대표문의 02-2294-7777

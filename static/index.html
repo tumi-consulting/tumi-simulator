@@ -1,0 +1,1768 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>TUMI 재개발 매수 시뮬레이터</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="TUMI 재개발 매수 시뮬레이터 — 카페 매물 링크·매물 문구·화면 사진으로 초기투자금·추가분담금·총 매수원가·안전마진을 계산합니다.">
+<meta name="theme-color" content="#F8F7F4">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TUMI 시뮬레이터">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23FF6B00'/%3E%3Ctext x='32' y='44' font-family='Arial' font-size='32' font-weight='bold' fill='white' text-anchor='middle'%3ET%3C/text%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#F8F7F4; --bg-a:rgba(248,247,244,.92);
+    --surface:#FFFFFF; --surface-2:#F2F0EA; --surface-3:#EAE6DE;
+    --ink:#15181C; --ink-2:#4C5563; --ink-3:#8A9099;
+    --line:#E6E1D8; --line-2:#EFEBE4;
+    --brand:#FF6B00; --brand-soft:#FFF1E5; --brand-line:#FFD7B5;
+    --ok:#0C7C59; --down:#B42318;
+    --shadow-sm:0 1px 2px rgba(20,23,27,.05);
+    --shadow-md:0 6px 22px rgba(20,23,27,.08);
+    --radius:14px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#101214; --bg-a:rgba(16,18,20,.92);
+      --surface:#191C20; --surface-2:#22262B; --surface-3:#2B3036;
+      --ink:#F2F4F6; --ink-2:#AEB5BE; --ink-3:#767D87;
+      --line:#2A2F35; --line-2:#23272C;
+      --brand:#FF7D1A; --brand-soft:#2C1B0C; --brand-line:#4A2A10;
+      --ok:#2BC08D; --down:#F06B60;
+      --shadow-sm:0 1px 2px rgba(0,0,0,.3);
+      --shadow-md:0 8px 26px rgba(0,0,0,.4);
+    }
+  }
+  [hidden]{ display:none !important; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; padding:0; }
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:'Pretendard',-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Segoe UI',Roboto,sans-serif;
+    font-size:15px; line-height:1.5; letter-spacing:-.01em;
+    padding-bottom:calc(92px + env(safe-area-inset-bottom, 0px));
+    -webkit-font-smoothing:antialiased;
+  }
+  h1,h2{ margin:0; font-weight:700; }
+  button{ font-family:inherit; font-size:inherit; color:inherit; cursor:pointer; }
+  input,textarea{ font-family:inherit; }
+
+  /* ---------- app bar ---------- */
+  .appbar{
+    position:sticky; top:0; z-index:40;
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:11px 16px; background:var(--bg-a); backdrop-filter:blur(14px);
+    -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--line);
+  }
+  .brand{ display:flex; align-items:center; gap:9px; min-width:0; }
+  .brand-tumi{
+    font-size:15px; font-weight:800; letter-spacing:.14em;
+    color:var(--ink);
+  }
+  .brand-dot{ width:5px; height:5px; border-radius:50%; background:var(--brand); margin-left:-3px; }
+  .brand-sub{ font-size:13px; font-weight:600; color:var(--ink-3); letter-spacing:0; }
+  .icon-btn{
+    border:1px solid var(--line); background:var(--surface); border-radius:10px;
+    width:34px; height:34px; font-size:15px; color:var(--ink-2);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .icon-btn:active{ background:var(--surface-2); }
+
+  /* ---------- jarvis autofill ---------- */
+  .autofill{
+    border:1px solid var(--brand-line); border-radius:var(--radius);
+    background:linear-gradient(180deg, var(--brand-soft) 0%, var(--surface) 82%);
+    padding:11px 12px 10px; margin-bottom:14px; box-shadow:var(--shadow-sm);
+  }
+  .af-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 1px 8px; }
+  .af-title{ font-size:12.5px; font-weight:800; color:var(--brand); letter-spacing:.01em; white-space:nowrap; }
+  .af-hint{ font-size:11px; color:var(--ink-3); text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .af-hint.on{ color:var(--brand); font-weight:700; }
+  .af-url{ position:relative; }
+  .af-url .input{ padding:9px 40px 9px 11px; font-size:13.5px; font-weight:600; border-radius:10px; background:var(--surface); }
+  .af-url .input.filled{ border-color:var(--brand-line); }
+  .af-clear{
+    position:absolute; right:6px; top:50%; transform:translateY(-50%);
+    width:27px; height:27px; border:0; border-radius:8px; background:var(--surface-3);
+    color:var(--ink-2); font-size:11.5px; display:flex; align-items:center; justify-content:center;
+  }
+  .af-clear:active{ background:var(--line); }
+  .af-actions{ display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-top:8px; }
+  .af-link{
+    display:flex; align-items:center; justify-content:center; gap:5px; text-align:center;
+    border:1px solid var(--line); background:var(--surface); color:var(--ink);
+    border-radius:10px; padding:9px 8px; font-size:12px; font-weight:700; letter-spacing:-.01em;
+    text-decoration:none; box-shadow:var(--shadow-sm);
+  }
+  .af-link:active{ background:var(--surface-2); }
+  .af-note{ margin:8px 1px 0; font-size:10.5px; line-height:1.5; color:var(--ink-3); letter-spacing:-.01em; }
+  .af-link.af-primary{
+    background:var(--brand); border-color:var(--brand); color:#fff;
+    box-shadow:0 3px 12px rgba(255,107,0,.22);
+  }
+  .af-link.af-primary:active{ filter:brightness(.95); background:var(--brand); }
+  .af-link.af-ghost{ color:var(--ink-2); border-style:dashed; }
+  .af-link[disabled]{ opacity:.62; }
+  .af-actions-sub{ grid-template-columns:1fr; }
+  .af-msg{
+    margin:8px 1px 0; font-size:11.5px; font-weight:600; line-height:1.55;
+    border-radius:9px; padding:8px 10px; white-space:pre-line; letter-spacing:-.005em;
+  }
+  .af-msg.ok{ background:#EBF7F1; color:#0B6E4F; border:1px solid #CBE8DB; }
+  .af-msg.err{ background:#FDF1EF; color:#B42318; border:1px solid #F3D6D2; }
+  .af-msg.load{ background:var(--surface-2); color:var(--ink-2); border:1px solid var(--line); }
+  @media (prefers-color-scheme: dark){
+    .af-msg.ok{ background:#10261F; color:#43CBA0; border-color:#1E4638; }
+    .af-msg.err{ background:#2A1613; color:#F0857A; border-color:#4A221D; }
+  }
+  .paste-actions{ display:flex; gap:8px; margin-top:10px; }
+  .paste-actions .btn{ width:100%; }
+
+  /* ---------- disclosure / photo ---------- */
+  .af-note-status{ margin-top:6px; padding:7px 9px; background:var(--surface-2); border-radius:8px; border:1px solid var(--line-2); }
+  .af-note-status.warn{ color:#8A5A12; background:#FFF8EC; border-color:#F2E0C2; }
+  .af-note-status.ok{ color:#0B6E4F; background:#EBF7F1; border-color:#CBE8DB; }
+  .notice-card{
+    border:1px solid var(--line); background:var(--surface); border-radius:var(--radius);
+    padding:4px 12px; box-shadow:var(--shadow-sm); max-height:340px; overflow:auto;
+  }
+  .notice-row{ display:grid; grid-template-columns:auto 1fr; gap:10px; padding:7px 0; border-bottom:1px solid var(--line-2); font-size:12.5px; }
+  .notice-row:last-child{ border-bottom:0; }
+  .notice-k{ color:var(--ink-3); font-weight:600; white-space:nowrap; }
+  .notice-v{ color:var(--ink); font-weight:600; word-break:keep-all; }
+  @media (prefers-color-scheme: dark){
+    .af-note-status.warn{ color:#F3C27C; background:#2A2113; border-color:#4A3A1C; }
+    .af-note-status.ok{ color:#43CBA0; background:#10261F; border-color:#1E4638; }
+  }
+
+  /* ---------- layout ---------- */
+  .layout{ max-width:1120px; margin:0 auto; padding:16px 14px 8px; }
+  .panel-input{ min-width:0; }
+  .panel-card{ min-width:0; margin-top:18px; }
+
+  .block{ margin-bottom:14px; }
+  .block-head{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:0 2px 9px; }
+  .block-head h2{ font-size:13px; font-weight:700; color:var(--ink-2); letter-spacing:.02em; }
+  .block-hint{ font-size:11.5px; color:var(--ink-3); }
+
+  /* ---------- presets ---------- */
+  .preset-row{ display:flex; gap:8px; overflow-x:auto; padding:1px 1px 4px; scrollbar-width:none; }
+  .preset-row::-webkit-scrollbar{ display:none; }
+  .preset{
+    flex:0 0 auto; text-align:left; border:1px solid var(--line); background:var(--surface);
+    border-radius:12px; padding:9px 11px; display:flex; flex-direction:column; gap:1px;
+    box-shadow:var(--shadow-sm); min-width:104px; transition:border-color .15s, background .15s;
+  }
+  .preset .p-name{ font-size:13px; font-weight:700; color:var(--ink); white-space:nowrap; }
+  .preset .p-tag{ font-size:11px; color:var(--ink-3); white-space:nowrap; }
+  .preset.on{ border-color:var(--brand-line); background:var(--brand-soft); }
+  .preset.on .p-name{ color:var(--brand); }
+
+  /* ---------- form ---------- */
+  .field{ margin-bottom:13px; }
+  .field:last-child{ margin-bottom:0; }
+  .field-row{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .flabel{ display:block; font-size:12px; font-weight:600; color:var(--ink-3); margin:0 2px 6px; letter-spacing:.01em; }
+  .flabel-row{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:0 2px 6px; }
+  .flabel-row .flabel{ margin:0; }
+  .flabel-note{ font-size:11px; color:var(--ink-3); }
+  .input{
+    width:100%; border:1px solid var(--line); background:var(--surface); color:var(--ink);
+    border-radius:12px; padding:12px 13px; font-size:16px; font-weight:600; letter-spacing:-.01em;
+    outline:none; transition:border-color .15s, box-shadow .15s; -webkit-appearance:none; appearance:none;
+  }
+  .input::placeholder{ color:var(--ink-3); font-weight:500; }
+  .input:focus{ border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft); }
+  .input-wrap{ position:relative; }
+  .input-unit{ position:relative; }
+  .input-unit .input{ padding-right:34px; }
+  .input-unit .unit{
+    position:absolute; right:13px; top:50%; transform:translateY(-50%);
+    font-size:13px; font-weight:700; color:var(--ink-3); pointer-events:none;
+  }
+  .help{ font-size:12px; color:var(--ink-3); margin:5px 3px 0; min-height:0; font-variant-numeric:tabular-nums; }
+  .help:empty{ display:none; }
+  .help.strong{ color:var(--brand); font-weight:700; }
+  .help.inline{ margin:0; }
+
+  .calc-line{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    background:var(--surface-2); border:1px solid var(--line-2); border-radius:12px;
+    padding:10px 13px; margin:-4px 0 13px;
+  }
+  .cl-main{ display:flex; flex-direction:column; gap:1px; min-width:0; }
+  .cl-label{ font-size:11.5px; font-weight:600; color:var(--ink-3); }
+  .cl-value{ font-size:16px; font-weight:800; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  .mini-btn{
+    flex:0 0 auto; border:1px solid var(--line); background:var(--surface); color:var(--ink-2);
+    border-radius:9px; padding:6px 10px; font-size:12px; font-weight:600;
+  }
+  .mini-btn:active{ background:var(--surface-3); }
+
+  .chips{ display:flex; flex-wrap:wrap; gap:7px; margin-top:8px; }
+  .chip{
+    border:1px solid var(--line); background:var(--surface); color:var(--ink-2);
+    border-radius:999px; padding:7px 12px; font-size:12.5px; font-weight:600;
+  }
+  .chip.on{ border-color:var(--brand-line); background:var(--brand-soft); color:var(--brand); }
+  .chip-ghost{ color:var(--ink-3); border-style:dashed; }
+
+  /* ---------- saved ---------- */
+  .saved-list{ display:flex; flex-direction:column; gap:7px; }
+  .saved-row{ display:flex; align-items:stretch; gap:7px; }
+  .saved-main{
+    flex:1 1 auto; min-width:0; text-align:left; border:1px solid var(--line); background:var(--surface);
+    border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; gap:2px; box-shadow:var(--shadow-sm);
+  }
+  .saved-main:active{ background:var(--surface-2); }
+  .saved-name{ font-size:13.5px; font-weight:700; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .saved-meta{ font-size:11.5px; color:var(--ink-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+  .saved-del{
+    flex:0 0 auto; width:42px; border:1px solid var(--line); background:var(--surface); color:var(--ink-3);
+    border-radius:12px; font-size:14px; display:flex; align-items:center; justify-content:center;
+  }
+  .saved-del.confirm{ width:auto; padding:0 12px; border-color:var(--down); color:var(--down); font-size:12.5px; font-weight:700; }
+  .saved-empty{
+    border:1px dashed var(--line); border-radius:12px; padding:16px 14px;
+    font-size:12.5px; color:var(--ink-3); line-height:1.6; text-align:center;
+  }
+  .saved-empty b{ color:var(--ink-2); }
+
+  /* ---------- card panel ---------- */
+  .card-cap{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:0 2px 9px; }
+  .card-cap span:first-child{ font-size:13px; font-weight:700; color:var(--ink-2); }
+  .card-cap-hint{ font-size:11.5px; color:var(--ink-3); }
+
+  .prompt-row{ margin:14px 0 6px; text-align:center; }
+  .prompt-link{
+    display:inline-block; font-size:12.5px; font-weight:600; color:var(--ink-2);
+    text-decoration:none; border:1px dashed var(--line); border-radius:999px; padding:9px 16px;
+    background:var(--surface);
+  }
+
+  /* ---------- THE CARD (fixed paper palette) ---------- */
+  .card{
+    --c-ink:#15181C; --c-ink2:#5B6371; --c-ink3:#8C929A;
+    --c-line:#E9E4DA; --c-line2:#F2EEE7; --c-paper2:#FBF9F5; --c-brand:#FF6B00;
+    position:relative; overflow:hidden;
+    background:#FFFFFF; color:var(--c-ink);
+    border:1px solid #E6E0D5; border-radius:20px;
+    padding:22px 20px 16px;
+    box-shadow:var(--shadow-md);
+    font-variant-numeric:tabular-nums;
+    word-break:keep-all;
+  }
+  .card::before{
+    content:''; position:absolute; top:0; left:0; right:0; height:3px;
+    background:linear-gradient(90deg,#FF6B00 0%,#FF9550 45%,#FFD3B0 100%);
+  }
+  .card-top{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .card-brand{ display:flex; align-items:center; gap:7px; min-width:0; }
+  .card-mark{ font-size:11.5px; font-weight:800; letter-spacing:.18em; color:var(--c-ink); }
+  .card-sep{ width:3px; height:3px; border-radius:50%; background:#FF6B00; }
+  .card-kind{ font-size:11px; font-weight:600; color:var(--c-ink3); letter-spacing:.01em; white-space:nowrap; }
+  .card-date{ font-size:11px; color:var(--c-ink3); font-weight:600; white-space:nowrap; }
+  .card-title{
+    margin-top:14px; font-size:21px; line-height:1.28; font-weight:800; letter-spacing:-.03em;
+    color:var(--c-ink);
+  }
+  .card-sub{ margin-top:4px; font-size:12px; color:var(--c-ink2); font-weight:500; }
+
+  .hero{ margin-top:15px; }
+  .hero-label{ font-size:11.5px; font-weight:700; color:var(--c-ink3); letter-spacing:.02em; }
+  .hero-value{
+    margin-top:1px; font-size:31px; line-height:1.12; font-weight:800; letter-spacing:-.045em;
+    color:var(--c-ink);
+  }
+  .hero-value .u{ font-size:17px; font-weight:700; letter-spacing:-.02em; margin-left:2px; color:var(--c-ink2); }
+  .hero-sub{ margin-top:5px; font-size:11.5px; color:var(--c-ink2); }
+
+  .duo{ display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:13px; }
+  .tile{ background:var(--c-paper2); border:1px solid var(--c-line2); border-radius:13px; padding:11px 12px 10px; min-width:0; }
+  .tile-label{ font-size:10.5px; font-weight:700; color:var(--c-ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile-value{ margin-top:3px; font-size:17px; font-weight:800; letter-spacing:-.035em; line-height:1.2; color:var(--c-ink); }
+  .tile-note{ margin-top:3px; font-size:10px; color:var(--c-ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+  .margin-band{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    margin-top:11px; padding:11px 13px; border-radius:13px;
+    background:linear-gradient(100deg,#FFF3E8 0%,#FFF9F3 100%); border:1px solid #FFDFC4;
+  }
+  .mb-left{ display:flex; flex-direction:column; gap:1px; min-width:0; }
+  .mb-label{ font-size:10.5px; font-weight:700; color:#C05A12; letter-spacing:.01em; }
+  .mb-value{ font-size:18px; font-weight:800; letter-spacing:-.035em; color:#D2560A; white-space:nowrap; }
+  .mb-note{ font-size:10px; font-weight:600; color:#C05A12; opacity:.72; white-space:nowrap; }
+  .margin-band.neg{ background:linear-gradient(100deg,#FDF1EF 0%,#FEFAFA 100%); border-color:#F3D6D2; }
+  .margin-band.neg .mb-label{ color:#A63A31; }
+  .margin-band.neg .mb-value{ color:#B42318; }
+  .margin-band.neg .mb-note{ color:#A63A31; }
+
+  .spec{ margin-top:14px; border-top:1px solid var(--c-line); }
+  .spec-row{
+    display:grid; grid-template-columns:1fr auto; gap:10px; align-items:baseline;
+    padding:6.5px 0; border-bottom:1px solid var(--c-line2); font-size:12.5px;
+  }
+  .spec-k{ color:var(--c-ink2); font-weight:500; }
+  .spec-v{ font-weight:700; color:var(--c-ink); letter-spacing:-.01em; white-space:nowrap; }
+  .spec-v.mute{ color:var(--c-ink3); font-weight:600; }
+  .spec-empty{ padding:14px 0 6px; font-size:12px; color:var(--c-ink3); text-align:center; }
+
+  .card-note{ margin:12px 0 0; font-size:10px; line-height:1.55; color:#8C929A; letter-spacing:-.01em; }
+  .card-foot{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    margin-top:10px; padding-top:8px; border-top:1px dashed var(--c-line);
+    font-size:9.5px; letter-spacing:.1em; color:#A8ADB4; font-weight:700;
+  }
+  .card-foot .cf-dot{ letter-spacing:0; font-weight:600; }
+
+  /* ---------- capture mode ---------- */
+  .exit-capture{
+    display:none; position:fixed; top:calc(8px + env(safe-area-inset-top,0px)); right:10px; z-index:80;
+    border:1px solid #E2DBD0; background:rgba(255,255,255,.94); color:#5B6371;
+    border-radius:999px; padding:7px 14px; font-size:12px; font-weight:700;
+    box-shadow:0 4px 16px rgba(20,23,27,.12);
+    opacity:0; pointer-events:none; transition:opacity .45s;
+  }
+  .exit-capture.show{ opacity:1; pointer-events:auto; }
+  body.capture{ background:#F8F7F4; padding-bottom:0; }
+  body.capture .appbar,
+  body.capture .panel-input,
+  body.capture .card-cap,
+  body.capture .prompt-row,
+  body.capture .bottombar,
+  body.capture .copy-panel{ display:none !important; }
+  body.capture .layout{ display:block; max-width:none; padding:calc(26px + env(safe-area-inset-top,0px)) 18px calc(30px + env(safe-area-inset-bottom,0px)); }
+  body.capture .panel-card{ margin:0 auto; max-width:432px; }
+  body.capture .card{ box-shadow:0 10px 34px rgba(20,23,27,.10); }
+  body.capture .exit-capture{ display:block; }
+
+  /* ---------- bottom bar ---------- */
+  .bottombar{
+    position:fixed; left:0; right:0; bottom:0; z-index:50;
+    display:flex; gap:8px; padding:10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    background:var(--bg-a); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+    border-top:1px solid var(--line);
+  }
+  .btn{
+    border:1px solid transparent; border-radius:13px; padding:13px 10px;
+    font-size:14px; font-weight:700; letter-spacing:-.02em; white-space:nowrap;
+    display:flex; align-items:center; justify-content:center; gap:6px;
+  }
+  .btn-primary{ flex:1 1 auto; background:var(--brand); color:#fff; box-shadow:0 4px 14px rgba(255,107,0,.24); }
+  .btn-primary:active{ filter:brightness(.96); }
+  .btn-outline{ flex:1 1 auto; background:var(--surface); border-color:var(--line); color:var(--ink); }
+  .btn-outline:active{ background:var(--surface-2); }
+  .btn-icon{
+    flex:0 0 auto; width:50px; border:1px solid var(--line); background:var(--surface);
+    border-radius:13px; font-size:17px; display:flex; align-items:center; justify-content:center;
+  }
+  .btn-icon:active{ background:var(--surface-2); }
+
+  /* ---------- copy panel / toast ---------- */
+  .copy-panel{
+    display:none; position:fixed; inset:auto 0 0 0; z-index:90;
+    background:var(--surface); border-top:1px solid var(--line);
+    border-radius:18px 18px 0 0; padding:14px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    box-shadow:0 -8px 30px rgba(20,23,27,.18);
+  }
+  .copy-panel.show{ display:block; }
+  .cp-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:9px; }
+  .cp-head span{ font-size:12.5px; font-weight:700; color:var(--ink-2); }
+  .cp-head button{ border:0; background:var(--surface-2); color:var(--ink-2); border-radius:8px; padding:5px 11px; font-size:12px; font-weight:600; }
+  #copyText, #pasteText{
+    width:100%; height:206px; border:1px solid var(--line); border-radius:12px; padding:11px;
+    font-size:13px; line-height:1.65; color:var(--ink); background:var(--surface-2); resize:none;
+    user-select:text; -webkit-user-select:text;
+  }
+  #pasteText{ height:148px; font-size:13.5px; }
+  .toast{
+    position:fixed; left:50%; bottom:calc(104px + env(safe-area-inset-bottom, 0px)); z-index:100;
+    transform:translate(-50%, 12px); opacity:0; pointer-events:none;
+    background:rgba(21,24,28,.94); color:#fff; font-size:12.5px; font-weight:600;
+    padding:10px 16px; border-radius:999px; max-width:86vw; text-align:center;
+    transition:opacity .2s, transform .2s;
+  }
+  .toast.show{ opacity:1; transform:translate(-50%, 0); }
+  body.capture .toast{ bottom:calc(14px + env(safe-area-inset-bottom, 0px)); }
+
+  /* ---------- wide ---------- */
+  @media (min-width:900px){
+    .layout{
+      display:grid; grid-template-columns:minmax(0,1fr) 400px;
+      gap:26px; align-items:start; padding:22px 22px 12px;
+    }
+    .panel-card{ margin-top:0; position:sticky; top:74px; }
+    .bottombar{ padding-left:max(22px, calc(50vw - 540px)); padding-right:max(22px, calc(50vw - 540px)); }
+    .card{ padding:24px 22px 18px; }
+    .hero-value{ font-size:33px; }
+    body.capture .layout{ grid-template-columns:1fr; }
+  }
+  @media print{
+    body{ background:#fff; padding:0; }
+    .appbar,.panel-input,.bottombar,.toast,.copy-panel,.exit-capture,.prompt-row{ display:none !important; }
+    .layout{ display:block; max-width:none; padding:0; }
+    .panel-card{ margin:0; position:static; }
+    .card{ box-shadow:none; border:0; border-radius:0; max-width:760px; margin:0 auto; }
+    .card::before{ display:none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="appbar">
+  <div class="brand">
+    <span class="brand-tumi">TUMI</span><span class="brand-dot"></span>
+    <span class="brand-sub">재개발 매수 시뮬레이터</span>
+  </div>
+  <button type="button" class="icon-btn" id="btnReset" aria-label="입력 초기화">↺</button>
+</header>
+
+<main class="layout">
+  <section class="panel-input">
+
+    <div class="autofill" id="autofill">
+      <div class="af-head">
+        <span class="af-title">⚡ 매물 자동 채우기</span>
+        <span class="af-hint" id="afStatus">카페 링크를 붙여넣고 바로 채우기</span>
+      </div>
+      <div class="af-url">
+        <input class="input" id="f-cafe" type="url" inputmode="url" placeholder="카페 매물 링크 (naver.me/… 포함)" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="카페 매물 링크">
+        <button type="button" class="af-clear" id="btnCafeClear" aria-label="저장한 링크 지우기" hidden>✕</button>
+      </div>
+      <div class="af-actions">
+        <button type="button" class="af-link af-primary" id="btnParseCafe">🔗 바로 채우기</button>
+        <button type="button" class="af-link" id="btnOpenPaste">📋 문구 붙여넣기</button>
+      </div>
+      <div class="af-actions af-actions-sub">
+        <button type="button" class="af-link af-ghost" id="btnPhoto">📷 SFA 화면 사진으로 채우기</button>
+        <input type="file" id="photoInput" accept="image/*" hidden>
+      </div>
+      <div class="af-msg" id="afMsg" hidden></div>
+      <p class="af-note">카페 링크와 매물 문구는 서버가 직접 읽어 숫자를 뽑습니다. SFA 화면 사진은 인식(OCR)이 설정된 경우에만 동작합니다.</p>
+      <p class="af-note af-note-status" id="authNote" hidden></p>
+    </div>
+
+    <div class="block" id="noticeBlock" hidden>
+      <div class="block-head"><h2>필수 고지정보</h2><span class="block-hint">카페 글에서 읽은 값</span></div>
+      <div class="notice-card" id="noticeCard"></div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>빠른 프리셋</h2><span class="block-hint">탭하면 조건이 채워집니다</span></div>
+      <div class="preset-row" id="presetRow"></div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>물건</h2></div>
+      <div class="field">
+        <label class="flabel" for="f-name">구역 · 물건 메모</label>
+        <input class="input" id="f-name" type="text" placeholder="예) 마천2구역 단독주택" autocomplete="off">
+      </div>
+      <div class="field">
+        <label class="flabel" for="f-area">평형 (선택)</label>
+        <input class="input" id="f-area" type="text" placeholder="예) 84㎡ · 34평" autocomplete="off">
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>가격</h2><span class="block-hint">7.5 · 75000 · 7억 5,000만 모두 인식</span></div>
+      <div class="field">
+        <label class="flabel" for="f-price">매매가</label>
+        <input class="input" id="f-price" type="text" inputmode="decimal" placeholder="예) 7.5 · 75000" autocomplete="off">
+        <div class="help" id="h-price"></div>
+      </div>
+      <div class="field">
+        <label class="flabel" for="f-deposit">기보증금 (전세 승계)</label>
+        <input class="input" id="f-deposit" type="text" inputmode="decimal" placeholder="예) 0.7 · 7000" autocomplete="off">
+        <div class="help" id="h-deposit"></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>권리 · 분담금</h2></div>
+      <div class="field-row">
+        <div class="field">
+          <label class="flabel" for="f-appraisal">감정평가액</label>
+          <input class="input" id="f-appraisal" type="text" inputmode="decimal" placeholder="예) 2.27" autocomplete="off">
+          <div class="help" id="h-appraisal"></div>
+        </div>
+        <div class="field">
+          <label class="flabel" for="f-ratio">추정 비례율</label>
+          <div class="input-unit">
+            <input class="input" id="f-ratio" type="text" inputmode="decimal" placeholder="101.26" autocomplete="off">
+            <span class="unit">%</span>
+          </div>
+          <div class="help" id="h-ratio"></div>
+        </div>
+      </div>
+
+      <div class="calc-line">
+        <div class="cl-main">
+          <span class="cl-label">권리가액</span>
+          <span class="cl-value" id="h-rights">—</span>
+        </div>
+        <button type="button" class="mini-btn" id="btnRightsMode">직접 입력</button>
+      </div>
+
+      <div class="field" id="rightsField" hidden>
+        <label class="flabel" for="f-rights">권리가액 직접 입력</label>
+        <input class="input" id="f-rights" type="text" inputmode="text" placeholder="예) 2억 3,000만" autocomplete="off">
+        <div class="help" id="h-rights2"></div>
+      </div>
+
+      <div class="field">
+        <label class="flabel" for="f-union">예상 조합원 분양가</label>
+        <input class="input" id="f-union" type="text" inputmode="decimal" placeholder="예) 12" autocomplete="off">
+        <div class="chips" id="unionChips"></div>
+        <div class="help" id="h-union"></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>시세</h2></div>
+
+      <div class="field">
+        <label class="flabel" for="f-new">준공 후 예상 신축 시세 (선택)</label>
+        <input class="input" id="f-new" type="text" inputmode="decimal" placeholder="예) 18" autocomplete="off">
+        <div class="help" id="h-new"></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>저장한 매물</h2><span class="block-hint" id="savedCount"></span></div>
+      <div class="saved-list" id="savedList"></div>
+      <div class="saved-empty" id="savedEmpty">아직 저장한 매물이 없습니다.<br>조건을 넣고 아래 <b>💾</b>를 누르면 여기에 쌓입니다.</div>
+    </div>
+  </section>
+
+  <section class="panel-card">
+    <div class="card-cap"><span>손님 전달용 카드</span><span class="card-cap-hint">이 영역을 캡처해 보내세요</span></div>
+
+    <article class="card" id="captureCard">
+      <div class="card-top">
+        <div class="card-brand">
+          <span class="card-mark">TUMI</span><span class="card-sep"></span>
+          <span class="card-kind">재개발 매수 시뮬레이션</span>
+        </div>
+        <span class="card-date" id="cDate">—</span>
+      </div>
+
+      <h1 class="card-title" id="cTitle">매물명 미입력</h1>
+      <div class="card-sub" id="cSub">추정치 기준</div>
+
+      <div class="hero">
+        <div class="hero-label">초기투자금</div>
+        <div class="hero-value" id="cInit">—</div>
+        <div class="hero-sub" id="cInitSub">매매가 − 기보증금</div>
+      </div>
+
+      <div class="duo">
+        <div class="tile">
+          <div class="tile-label" id="cExtraLabel">예상 추가분담금</div>
+          <div class="tile-value" id="cExtra">—</div>
+          <div class="tile-note" id="cExtraNote">조합원분양가 − 권리가액</div>
+        </div>
+        <div class="tile">
+          <div class="tile-label">준공까지 총 매수원가</div>
+          <div class="tile-value" id="cTotal">—</div>
+          <div class="tile-note">매매가 + 추가분담금</div>
+        </div>
+      </div>
+
+      <div class="margin-band" id="cMarginBand" hidden>
+        <div class="mb-left">
+          <span class="mb-label">예상 안전마진</span>
+          <span class="mb-value" id="cMargin">—</span>
+        </div>
+        <span class="mb-note">신축 시세 − 총 매수원가</span>
+      </div>
+
+      <div class="spec" id="cSpec"></div>
+
+      <p class="card-note">※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며, 최종 분담금은 조합 총회 및 개인 보유 상황에 따라 달라질 수 있습니다. | 투미재개발부동산중개법인</p>
+      <div class="card-foot">
+        <span>TUMI</span>
+        <span class="cf-dot" id="cFootDate">—</span>
+      </div>
+    </article>
+
+    <div class="prompt-row">
+      <button type="button" class="prompt-link" id="btnPrint">🖨 카드 인쇄 · PDF 저장</button>
+    </div>
+  </section>
+</main>
+
+<div class="bottombar">
+  <button type="button" class="btn-icon" id="btnSave" aria-label="현재 조건 저장">💾</button>
+  <button type="button" class="btn btn-primary" id="btnCapture">📸 캡처 모드</button>
+  <button type="button" class="btn btn-outline" id="btnCopy">📋 카톡 요약 복사</button>
+</div>
+
+<button type="button" class="exit-capture" id="exitCapture">편집으로</button>
+
+<div class="copy-panel" id="pastePanel">
+  <div class="cp-head"><span>매물 문구 붙여넣기</span><button type="button" id="pasteClose">닫기</button></div>
+  <textarea id="pasteText" placeholder="SFA 매물 글이나 카톡 매물 문구를 통째로 붙여넣으세요.&#10;예) 마천2구역 84㎡ / 매매 7.5억 / 초투 6.8억 / 감정 6억" aria-label="매물 문구"></textarea>
+  <div class="paste-actions">
+    <button type="button" class="btn btn-primary" id="btnPasteFill">숫자 뽑아 채우기</button>
+  </div>
+  <div class="af-msg" id="pasteMsg" hidden></div>
+</div>
+
+<div class="copy-panel" id="copyPanel">
+  <div class="cp-head"><span id="cpTitle">아래 내용을 길게 눌러 복사하세요</span><button type="button" id="copyClose">닫기</button></div>
+  <textarea id="copyText" readonly></textarea>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ================= 저장 키 ================= */
+  var LS_PREFIX = 'tumi-sim:v1:';
+  var K_CURRENT = LS_PREFIX + 'current';   /* 현재 조건 보관 키 */
+  var K_ITEM    = LS_PREFIX + 'item:';
+  var K_CAFE    = LS_PREFIX + 'cafe_url';   /* 카페 매물 링크 보관 키 */
+  var K_NOTICE  = LS_PREFIX + 'notice';     /* 필수 고지정보 보관 키 */
+
+  var EOK = 1e8, MAN = 1e4;
+  var DEFAULT_CHIPS = [
+    { l: '59㎡ 9억',  v: '9',  a: '59㎡' },
+    { l: '84㎡ 12억', v: '12', a: '84㎡' }
+  ];
+
+  /* ================= 프리셋 =================
+     수치는 2026-11 공개 자료·상담 예시 기준. 미팅에서 실제 조건으로 바로 수정해 쓴다. */
+  var PRESETS = [
+    {
+      id: 'macheon2', name: '마천2구역', tag: '초투 6.8억',
+      memo: '마천2구역 단독주택', area: '',
+      price: '7.5', appraisal: '2.27', ratio: '101.26', deposit: '0.7',
+      unionPrice: '12', newPrice: '',
+      chips: [{ l: '84㎡ 12억', v: '12', a: '84㎡' }, { l: '59㎡ 9억', v: '9', a: '59㎡' }]
+    },
+    {
+      id: 'sangdo15', name: '상도15구역', tag: '초투 5.5억',
+      memo: '상도15구역 다세대', area: '84㎡',
+      price: '7.0', appraisal: '3.0', ratio: '112.56', deposit: '1.5',
+      unionPrice: '13.3', newPrice: '19.5',
+      chips: [{ l: '84㎡ 13.3억', v: '13.3', a: '84㎡' }, { l: '59㎡ 10.1억', v: '10.1', a: '59㎡' }]
+    },
+    {
+      id: 'seongsu1', name: '성수1지구', tag: '고급형 · 34평',
+      memo: '성수1지구 (고급형)', area: '34평',
+      price: '20.5', appraisal: '14.0', ratio: '106.96', deposit: '0.3',
+      unionPrice: '22.4', newPrice: '32',
+      chips: [{ l: '34평 22.4억', v: '22.4', a: '34평' }, { l: '25평 15.5억', v: '15.5', a: '25평' }]
+    }
+  ];
+
+  /* ================= 숫자 파싱/표기 ================= */
+  function parseAmount(raw, opts) {
+    opts = opts || {};
+    if (raw === null || raw === undefined) return null;
+    var s = String(raw).trim();
+    if (!s) return null;
+    s = s.replace(/[,\s_]/g, '').replace(/원|₩/g, '');
+    if (!s) return null;
+    if (!/^[-+0-9.억만천]+$/.test(s)) return null;
+    var neg = s.charAt(0) === '-';
+    s = s.replace(/^[-+]/, '');
+    var total = 0, matched = false;
+
+    function take(re, mult) {
+      var m = s.match(re);
+      if (m) {
+        total += parseFloat(m[1]) * mult;
+        s = s.replace(m[0], '');
+        matched = true;
+      }
+    }
+    take(/([0-9]+(?:\.[0-9]+)?)억/, EOK);
+    take(/([0-9]+(?:\.[0-9]+)?)만/, MAN);
+    take(/([0-9]+(?:\.[0-9]+)?)천/, 1e3);
+
+    if (s) {
+      if (!/^[0-9]+(?:\.[0-9]+)?$/.test(s)) return null;
+      var v = parseFloat(s);
+      if (matched) total += v;
+      else if (Math.abs(v) < 1000) total = v * (opts.smallUnit === 'man' ? MAN : EOK);
+      else if (Math.abs(v) < 1000000) total = v * MAN;
+      else total = v;
+    }
+    if (!isFinite(total)) return null;
+    return Math.round(neg ? -total : total);
+  }
+
+  function parseNum(raw) {
+    if (raw === null || raw === undefined) return null;
+    var s = String(raw).replace(/[,\s%]/g, '');
+    if (!s) return null;
+    var v = Number(s);
+    return isFinite(v) ? v : null;
+  }
+
+  function fmtAmt(n, withWon) {
+    if (n === null || n === undefined || !isFinite(n)) return '—';
+    var neg = n < 0;
+    var v = Math.abs(Math.round(n));
+    var e = Math.floor(v / EOK);
+    var m = Math.floor((v % EOK) / MAN);
+    var parts = [];
+    if (e) parts.push(e.toLocaleString('ko-KR') + '억');
+    if (m) parts.push(m.toLocaleString('ko-KR') + '만');
+    var s = parts.join(' ');
+    if (!s) {
+      s = v ? v.toLocaleString('ko-KR') + (withWon ? '원' : '') : '0원';
+      return (neg ? '-' : '') + s;
+    }
+    if (withWon) s += '원';
+    return (neg ? '-' : '') + s;
+  }
+
+  function fmtPct(n) {
+    if (n === null || n === undefined || !isFinite(n)) return '—';
+    var v = Math.round(n * 100) / 100;
+    return v.toLocaleString('ko-KR');
+  }
+
+  /* ================= 계산 =================
+     초기투자금  = 매매가 − 기보증금
+     프리미엄(P) = 매매가 − 감정평가액
+     권리가액    = 감정평가액 × 비례율/100   (또는 직접 입력)
+     추가분담금  = 조합원분양가 − 권리가액   (음수면 환급금)
+     총 매수원가 = 매매가 + 추가분담금
+     안전마진    = 신축 시세 − 총 매수원가 */
+  function compute(s) {
+    var price = parseAmount(s.price);
+    var appraisal = parseAmount(s.appraisal);
+    var deposit = parseAmount(s.deposit);
+    if (deposit === null) deposit = 0;
+    var union = parseAmount(s.unionPrice);
+    var newPrice = parseAmount(s.newPrice);
+    var ratioIn = parseNum(s.ratio);
+
+    var ratio, rights;
+    if (s.rightsMode === 'direct') {
+      rights = parseAmount(s.rights);
+      ratio = (rights !== null && appraisal) ? (rights / appraisal) * 100 : ratioIn;
+    } else {
+      ratio = ratioIn;
+      rights = (appraisal !== null && ratio !== null) ? appraisal * ratio / 100 : null;
+    }
+
+    var p = (price !== null && appraisal !== null) ? price - appraisal : null;
+    var extra = (union !== null && rights !== null) ? union - rights : null;
+    var init = price !== null ? price - deposit : null;
+    var total = price !== null ? price + (extra || 0) : null;
+    var margin = (newPrice !== null && total !== null) ? newPrice - total : null;
+
+    return {
+      price: price, appraisal: appraisal, deposit: deposit, union: union, newPrice: newPrice,
+      ratio: ratio, rights: rights, p: p, extra: extra,
+      init: init, total: total, margin: margin
+    };
+  }
+
+  /* ================= 상태 ================= */
+  function blankState() {
+    return {
+      name: '', area: '', price: '', deposit: '', appraisal: '', ratio: '100',
+      rightsMode: 'ratio', rights: '', unionPrice: '',
+      newPrice: '', chips: null, presetId: null
+    };
+  }
+
+  /* ---- 저장·주입값 정규화 ----------------
+     localStorage에 남아 있던 값이나 바깥에서 넘어온 JSON이
+     숫자·부분 객체·별칭 키여도 화면이 깨지지 않게 표준 모양으로 맞춘다. */
+  var STR_FIELDS = [
+    'name', 'area', 'price', 'deposit', 'appraisal', 'ratio', 'rights',
+    'unionPrice', 'newPrice', '_source', '_filledAt', '_note'
+  ];
+  var ALIAS = { memo: 'name', title: 'name', union: 'unionPrice', new: 'newPrice', rightsValue: 'rights' };
+
+  function sstr(v) { return (v === null || v === undefined) ? '' : String(v); }
+
+  function normalizeState(raw) {
+    var d = blankState();
+    var o = raw;
+    if (o && typeof o === 'object' && !Array.isArray(o) && o.state && typeof o.state === 'object' && !Array.isArray(o.state)) {
+      var meta = o;
+      o = o.state;
+      if ((meta._source || meta._filledAt) && !o._source && !o._filledAt) {
+        o = Object.assign({}, o, { _source: meta._source, _filledAt: meta._filledAt, _note: meta._note });
+      }
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return d;
+
+    /* 별칭 키 승격 */
+    var src = o;
+    for (var a in ALIAS) {
+      if (Object.prototype.hasOwnProperty.call(ALIAS, a) && src[a] !== undefined && src[ALIAS[a]] === undefined) {
+        if (src === o) src = Object.assign({}, o);
+        src[ALIAS[a]] = src[a];
+      }
+    }
+    o = src;
+
+    for (var i = 0; i < STR_FIELDS.length; i++) {
+      var k = STR_FIELDS[i];
+      if (Object.prototype.hasOwnProperty.call(o, k)) {
+        var cap = (k === 'name' || k === 'area') ? 120 : 200;
+        d[k] = sstr(o[k]).slice(0, cap);
+      }
+    }
+
+    d.rightsMode = (o.rightsMode === 'direct') ? 'direct' : 'ratio';
+
+    if (Array.isArray(o.chips)) {
+      var ch = [];
+      for (var j = 0; j < o.chips.length && ch.length < 6; j++) {
+        var c = o.chips[j];
+        if (!c || typeof c !== 'object') continue;
+        var cv = sstr(c.v).slice(0, 40);
+        if (!cv) continue;
+        ch.push({ l: sstr(c.l).slice(0, 40) || (cv + '억'), v: cv, a: sstr(c.a).slice(0, 40) });
+      }
+      d.chips = ch.length ? ch : null;
+    }
+
+    if (o.presetId) {
+      for (var p = 0; p < PRESETS.length; p++) {
+        if (PRESETS[p].id === o.presetId) { d.presetId = o.presetId; break; }
+      }
+    }
+    return d;
+  }
+
+  var state = blankState();
+  var pendingDel = null, delTimer = null, resetArmed = false, resetTimer = null;
+  var dateStr = '';
+
+  function el(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  function todayStr() {
+    var d = new Date();
+    var w = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+    var mm = String(d.getMonth() + 1); if (mm.length < 2) mm = '0' + mm;
+    var dd = String(d.getDate()); if (dd.length < 2) dd = '0' + dd;
+    return d.getFullYear() + '.' + mm + '.' + dd + ' (' + w + ')';
+  }
+
+  /* ================= 저장/복원 ================= */
+  var saveTimer = null;
+  function scheduleSave() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveCurrent, 400);
+  }
+  function saveCurrent() {
+    try { localStorage.setItem(K_CURRENT, JSON.stringify(state)); } catch (e) {}
+  }
+  function loadCurrent() {
+    try {
+      var raw = localStorage.getItem(K_CURRENT);
+      if (!raw) return false;
+      var o = JSON.parse(raw);
+      if (!o || typeof o !== 'object') return false;
+      state = normalizeState(o);
+      return true;
+    } catch (e) { return false; }
+  }
+  function listItems() {
+    var out = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(K_ITEM) === 0) {
+          try {
+            var o = JSON.parse(localStorage.getItem(k));
+            if (o && o.id && o.state) out.push(o);
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    out.sort(function (a, b) { return (b.savedAt || 0) - (a.savedAt || 0); });
+    return out;
+  }
+
+  /* ================= 카페 링크 ================= */
+  var cafeUrl = '';
+  function loadCafeUrl() {
+    try { cafeUrl = localStorage.getItem(K_CAFE) || ''; } catch (e) { cafeUrl = ''; }
+    el('f-cafe').value = cafeUrl;
+    updateAfStatus();
+  }
+  function saveCafeUrl(v) {
+    cafeUrl = v;
+    try { localStorage.setItem(K_CAFE, cafeUrl); } catch (e) {}
+    updateAfStatus();
+  }
+  function updateAfStatus() {
+    var node = el('afStatus');
+    if (!node) return;
+    var has = (cafeUrl || '').trim() !== '';
+    el('btnCafeClear').hidden = !has;
+    el('f-cafe').classList.toggle('filled', has);
+    var when = (state._filledAt || '').trim();
+    if (state._source === 'cafe') {
+      node.textContent = when ? '카페 글에서 ' + when + '에 채움' : '카페 글에서 채움';
+      node.className = 'af-hint on';
+    } else if (state._source === 'text') {
+      node.textContent = when ? '붙여넣은 문구로 ' + when + '에 채움' : '붙여넣은 문구로 채움';
+      node.className = 'af-hint on';
+    } else if (state._source === 'image') {
+      node.textContent = when ? '사진에서 ' + when + '에 읽음' : '사진에서 읽음';
+      node.className = 'af-hint on';
+    } else if (state._source) {
+      node.textContent = when ? '불러온 조건 (' + when + ')' : '불러온 조건';
+      node.className = 'af-hint on';
+    } else if (has) {
+      node.textContent = '링크 저장됨 · 바로 채우기를 누르세요';
+      node.className = 'af-hint';
+    } else {
+      node.textContent = '카페 링크를 붙여넣고 바로 채우기';
+      node.className = 'af-hint';
+    }
+  }
+
+  /* ================= 앱 자체 자동 채우기 =================
+     카페 링크는 api/parse-cafe, 붙여넣은 문구는 api/parse-text 로 보내고
+     돌아온 state 를 그대로 화면·브리핑 카드·localStorage 에 넣는다. */
+  var parseBusy = false;
+
+  function setMsg(id, kind, text) {
+    var n = el(id);
+    if (!n) return;
+    if (!text) { n.hidden = true; n.textContent = ''; n.className = 'af-msg'; return; }
+    n.hidden = false;
+    n.textContent = text;
+    n.className = 'af-msg ' + (kind || 'load');
+  }
+
+  function nowStamp() {
+    var d = new Date();
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getMonth() + 1) + '.' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function applyParsed(j) {
+    if (!j || !j.state || typeof j.state !== 'object') return false;
+    var next = j.state;
+    next._source = j.source === 'cafe' ? 'cafe' : (j.source === 'text' ? 'text' : (j.source === 'image' ? 'image' : 'app'));
+    next._filledAt = nowStamp();
+    next._note = j.summary || '';
+    state = normalizeState(next);
+    fillInputs();
+    renderUnionChips();
+    renderPresets();
+    render();
+    saveCurrent();
+    if (j.disclosures) saveNotices(j.disclosures);
+    return true;
+  }
+
+  function parseDone(j, msgId) {
+    if (!j || !j.ok) {
+      setMsg(msgId, 'err', (j && j.error) ? j.error : '값을 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+      return false;
+    }
+    if (!applyParsed(j)) {
+      setMsg(msgId, 'err', '읽은 값을 화면에 넣지 못했어요.');
+      return false;
+    }
+    var w = (j.warnings && j.warnings.length) ? '\n· ' + j.warnings.join('\n· ') : '';
+    setMsg(msgId, 'ok', '✔ ' + (j.summary || '조건을 채웠어요') + w);
+    return true;
+  }
+
+  function postJson(path, body, onDone, msgId) {
+    setMsg(msgId, 'load', '읽는 중이에요…');
+    return fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().then(function (j) { return j; }, function () {
+        return { ok: false, error: '서버 응답을 읽지 못했어요 (' + r.status + ')' };
+      });
+    }).then(function (j) {
+      onDone(j);
+    }).catch(function () {
+      setMsg(msgId, 'err', '네트워크 오류예요. 인터넷 상태를 확인하고 다시 눌러 주세요.');
+    });
+  }
+
+  function parseCafe() {
+    if (parseBusy) return;
+    var url = (el('f-cafe').value || '').trim();
+    if (!url) {
+      setMsg('afMsg', 'err', '카페 링크를 먼저 붙여넣어 주세요.');
+      el('f-cafe').focus();
+      return;
+    }
+    saveCafeUrl(url);
+    parseBusy = true;
+    var btn = el('btnParseCafe'), label = btn.textContent;
+    btn.textContent = '⏳ 불러오는 중…';
+    btn.setAttribute('disabled', 'disabled');
+    postJson('api/parse-cafe', { url: url }, function (j) {
+      if (parseDone(j, 'afMsg')) toast('카페 글에서 숫자를 뽑았어요');
+    }, 'afMsg').then(function () {
+      parseBusy = false;
+      btn.textContent = label;
+      btn.removeAttribute('disabled');
+    });
+  }
+
+  function parseText() {
+    if (parseBusy) return;
+    var txt = (el('pasteText').value || '').trim();
+    if (!txt) {
+      setMsg('pasteMsg', 'err', '문구를 먼저 붙여넣어 주세요.');
+      el('pasteText').focus();
+      return;
+    }
+    parseBusy = true;
+    var btn = el('btnPasteFill'), label = btn.textContent;
+    btn.textContent = '⏳ 뽑는 중…';
+    btn.setAttribute('disabled', 'disabled');
+    postJson('api/parse-text', { text: txt }, function (j) {
+      if (parseDone(j, 'pasteMsg')) {
+        closePaste(true);
+        toast('문구에서 숫자를 뽑았어요');
+      }
+    }, 'pasteMsg').then(function () {
+      parseBusy = false;
+      btn.textContent = label;
+      btn.removeAttribute('disabled');
+    });
+  }
+
+  function openPaste() {
+    setMsg('pasteMsg', 'load', '');
+    el('pastePanel').classList.add('show');
+    setTimeout(function () {
+      try {
+        var ta = el('pasteText');
+        if (!ta.value) ta.value = '';
+        ta.focus();
+      } catch (e) {}
+    }, 60);
+  }
+
+  function closePaste(keepMsg) {
+    el('pastePanel').classList.remove('show');
+    if (!keepMsg) setMsg('pasteMsg', 'load', '');
+  }
+
+  /* ================= 필수 고지정보 ================= */
+  function saveNotices(d) {
+    try { localStorage.setItem(K_NOTICE, JSON.stringify(d || null)); } catch (e) {}
+    renderNotices(d);
+  }
+  function loadNotices() {
+    try {
+      var raw = localStorage.getItem(K_NOTICE);
+      if (!raw) return;
+      renderNotices(JSON.parse(raw));
+    } catch (e) {}
+  }
+  function clearNotices() {
+    try { localStorage.removeItem(K_NOTICE); } catch (e) {}
+    renderNotices(null);
+  }
+  function renderNotices(d) {
+    var block = el('noticeBlock'), card = el('noticeCard');
+    if (!block || !card) return;
+    if (!d || !d.found || !((d.items && d.items.length) || d.address)) {
+      block.hidden = true;
+      card.innerHTML = '';
+      return;
+    }
+    var rows = [];
+    if (d.address) rows.push(['소재지', d.address]);
+    (d.items || []).forEach(function (it) {
+      if (!it || !it.value || it.label === '소재지') return;
+      var label = (it.group && it.group !== it.label) ? it.group + ' · ' + it.label : (it.label || '기타');
+      rows.push([label, it.value]);
+    });
+    card.innerHTML = rows.map(function (r) {
+      return '<div class="notice-row"><span class="notice-k">' + esc(r[0]) + '</span><span class="notice-v">' + esc(r[1]) + '</span></div>';
+    }).join('');
+    block.hidden = rows.length === 0;
+  }
+
+  /* ================= 화면 사진(OCR) ================= */
+  var photoBusy = false;
+  function initPhoto() {
+    var btn = el('btnPhoto'), input = el('photoInput');
+    if (!btn || !input) return;
+    btn.addEventListener('click', function () { if (!photoBusy) input.click(); });
+    input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      input.value = '';
+      if (f) sendPhoto(f);
+    });
+  }
+  function sendPhoto(file) {
+    if (photoBusy) return;
+    if (!/^image\//.test(file.type || '')) {
+      setMsg('afMsg', 'err', '이미지 파일(JPG·PNG)만 올릴 수 있어요.');
+      return;
+    }
+    photoBusy = true;
+    var btn = el('btnPhoto'), label = btn.textContent;
+    btn.textContent = '⏳ 사진 읽는 중…';
+    btn.setAttribute('disabled', 'disabled');
+    setMsg('afMsg', 'load', '사진에서 글자를 읽는 중이에요…');
+    compressImage(file).then(function (dataUrl) {
+      return fetch('api/parse-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: dataUrl })
+      }).then(function (r) {
+        return r.json().catch(function () {
+          return { ok: false, error: '서버 응답을 읽지 못했어요 (' + r.status + ')' };
+        });
+      });
+    }).then(function (j) {
+      if (j && j.ok) {
+        parseDone(j, 'afMsg');
+        toast('사진에서 숫자를 뽑았어요');
+      } else {
+        setMsg('afMsg', 'err', (j && j.error) || '사진을 읽지 못했어요.');
+      }
+    }).catch(function () {
+      setMsg('afMsg', 'err', '사진을 올리지 못했어요. 네트워크를 확인해 주세요.');
+    }).then(function () {
+      photoBusy = false;
+      btn.textContent = label;
+      btn.removeAttribute('disabled');
+    });
+  }
+  function compressImage(file) {
+    return new Promise(function (resolve) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var max = 1600;
+          var w = img.width, h = img.height;
+          var scale = Math.min(1, max / Math.max(w, h));
+          var cw = Math.round(w * scale), ch = Math.round(h * scale);
+          try {
+            var cv = document.createElement('canvas');
+            cv.width = cw;
+            cv.height = ch;
+            cv.getContext('2d').drawImage(img, 0, 0, cw, ch);
+            resolve(cv.toDataURL('image/jpeg', 0.88));
+          } catch (e) { resolve(reader.result); }
+        };
+        img.onerror = function () { resolve(reader.result); };
+        img.src = reader.result;
+      };
+      reader.onerror = function () { resolve(''); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /* ================= 서버 상태 ================= */
+  function checkServerStatus() {
+    var note = el('authNote');
+    fetch('api/health', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (h) {
+      if (!note || !h) return;
+      var authed = !!(h.cafe_auth_configured || h.cafe_cookie_configured);
+      var parts = [];
+      if (authed) {
+        parts.push('네이버 카페 로그인 연결됨 · 일반 카페 주소도 읽을 수 있습니다.');
+      } else {
+        parts.push('일반 카페 주소(cafe.naver.com/…)는 서버에 네이버 로그인 쿠키(NAVER_NID_AUT·NAVER_NID_SES)를 넣어야 열립니다. 공유 링크(naver.me/…)는 그대로 됩니다.');
+      }
+      if (!h.ocr_configured) parts.push('사진 인식(OCR)은 서버 키 설정 후 켜집니다.');
+      note.textContent = parts.join(' ');
+      note.className = 'af-note af-note-status ' + (authed ? 'ok' : 'warn');
+      note.hidden = false;
+    }).catch(function () {});
+  }
+
+  /* ================= 렌더: 프리셋 ================= */
+  function renderPresets() {
+    var html = PRESETS.map(function (p) {
+      return '<button type="button" class="preset' + (state.presetId === p.id ? ' on' : '') + '" data-id="' + p.id + '">' +
+        '<span class="p-name">' + esc(p.name) + '</span>' +
+        '<span class="p-tag">' + esc(p.tag) + '</span></button>';
+    }).join('');
+    el('presetRow').innerHTML = html;
+  }
+
+  /* ================= 렌더: 분양가 칩 ================= */
+  function renderUnionChips() {
+    var chips = (state.chips && state.chips.length) ? state.chips : DEFAULT_CHIPS;
+    var html = chips.map(function (c) {
+      var on = (String(state.unionPrice) === String(c.v)) ? ' on' : '';
+      return '<button type="button" class="chip' + on + '" data-v="' + esc(c.v) + '" data-a="' + esc(c.a || '') + '">' + esc(c.l) + '</button>';
+    }).join('');
+    html += '<button type="button" class="chip chip-ghost" data-v="" data-a="">직접 입력</button>';
+    el('unionChips').innerHTML = html;
+  }
+
+  /* ================= 렌더: 저장 목록 ================= */
+  function renderSaved() {
+    var items = listItems();
+    var list = el('savedList');
+    if (!items.length) {
+      list.innerHTML = '';
+      el('savedEmpty').hidden = false;
+      el('savedCount').textContent = '';
+      return;
+    }
+    el('savedEmpty').hidden = true;
+    el('savedCount').textContent = items.length + '건';
+    list.innerHTML = items.slice(0, 40).map(function (it) {
+      var sn = it.snap || {};
+      var meta = [];
+      if (sn.price != null) meta.push('매매 ' + fmtAmt(sn.price));
+      if (sn.init != null) meta.push('초투 ' + fmtAmt(sn.init));
+      var isDel = pendingDel === it.id;
+      return '<div class="saved-row">' +
+        '<button type="button" class="saved-main" data-act="load" data-id="' + esc(it.id) + '">' +
+          '<span class="saved-name">' + esc(it.name) + '</span>' +
+          '<span class="saved-meta">' + esc(meta.join(' · ') || '조건 보기') + '</span>' +
+        '</button>' +
+        '<button type="button" class="saved-del' + (isDel ? ' confirm' : '') + '" data-act="del" data-id="' + esc(it.id) + '" aria-label="삭제">' +
+          (isDel ? '삭제' : '✕') +
+        '</button>' +
+      '</div>';
+    }).join('');
+  }
+
+  /* ================= 렌더: 카드 ================= */
+  function render() {
+    var c = compute(state);
+
+    el('cDate').textContent = dateStr;
+    el('cFootDate').textContent = dateStr;
+    el('cTitle').textContent = (state.name || '').trim() || '매물명 미입력';
+
+    var subParts = [];
+    if ((state.area || '').trim()) subParts.push(state.area.trim());
+    subParts.push(c.newPrice !== null ? '신축 시세 반영 추정' : '현재 고시·추정치 기준');
+    el('cSub').textContent = subParts.join(' · ');
+
+    /* 초기투자금 */
+    el('cInit').textContent = c.init !== null ? fmtAmt(c.init) : '—';
+    el('cInitSub').textContent = (c.deposit > 0)
+      ? '매매가 − 기보증금 ' + fmtAmt(c.deposit)
+      : '매매가 − 기보증금';
+
+    /* 추가분담금 */
+    if (c.extra !== null) {
+      var refund = c.extra < 0;
+      el('cExtraLabel').textContent = refund ? '예상 환급금' : '예상 추가분담금';
+      el('cExtra').textContent = fmtAmt(Math.abs(c.extra));
+      el('cExtraNote').textContent = refund ? '권리가액 − 조합원분양가' : '조합원분양가 − 권리가액';
+    } else {
+      el('cExtraLabel').textContent = '예상 추가분담금';
+      el('cExtra').textContent = '—';
+      el('cExtraNote').textContent = '조합원분양가 − 권리가액';
+    }
+
+    /* 총 매수원가 */
+    el('cTotal').textContent = c.total !== null ? fmtAmt(c.total) : '—';
+
+    /* 안전마진 */
+    var band = el('cMarginBand');
+    if (c.margin !== null) {
+      band.hidden = false;
+      band.classList.toggle('neg', c.margin < 0);
+      el('cMargin').textContent = (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin);
+    } else {
+      band.hidden = true;
+    }
+
+    /* 세부 내역 */
+    var rows = [];
+    if (c.price !== null) rows.push(['매매가', fmtAmt(c.price), false]);
+    if (c.appraisal !== null) rows.push(['감정평가액', fmtAmt(c.appraisal), false]);
+    if (c.ratio !== null && c.appraisal !== null) rows.push(['추정 비례율', fmtPct(c.ratio) + '%', false]);
+    if (c.rights !== null) rows.push(['권리가액', fmtAmt(c.rights), false]);
+    if (c.p !== null) rows.push(['프리미엄 (P)', fmtAmt(c.p), false]);
+    if ((state.deposit || '').trim() !== '') rows.push(['기보증금', fmtAmt(c.deposit), false]);
+    if (c.union !== null) rows.push(['조합원분양가' + ((state.area || '').trim() ? ' (' + state.area.trim() + ')' : ''), fmtAmt(c.union), false]);
+    if (c.newPrice !== null) rows.push(['예상 신축 시세', fmtAmt(c.newPrice), false]);
+
+    el('cSpec').innerHTML = rows.length
+      ? rows.map(function (r) {
+          return '<div class="spec-row"><span class="spec-k">' + esc(r[0]) + '</span><span class="spec-v">' + esc(r[1]) + '</span></div>';
+        }).join('')
+      : '<div class="spec-empty">매매가와 감정평가액을 넣으면 상세 내역이 채워집니다</div>';
+
+    renderHelpers(c);
+    updateAfStatus();
+  }
+
+  function renderHelpers(c) {
+    el('h-price').innerHTML = c.price !== null ? '= ' + fmtAmt(c.price, true) : '';
+    el('h-deposit').innerHTML = ((state.deposit || '').trim() === '') ? '' :
+      (c.deposit !== null ? '= ' + fmtAmt(c.deposit, true) : '');
+    el('h-appraisal').innerHTML = c.appraisal !== null ? '= ' + fmtAmt(c.appraisal, true) : '';
+
+    if (state.rightsMode === 'ratio') {
+      el('h-ratio').innerHTML = c.ratio !== null ? '권리가액 자동 계산' : '';
+      el('h-rights').textContent = c.rights !== null ? fmtAmt(c.rights, true) : '—';
+    } else {
+      el('h-ratio').innerHTML = c.ratio !== null ? '= ' + fmtPct(c.ratio) + '% (권리가액 기준)' : '';
+      el('h-rights').textContent = c.rights !== null ? fmtAmt(c.rights, true) : '—';
+      el('h-rights2').innerHTML = c.rights !== null ? '= ' + fmtAmt(c.rights, true) : '';
+    }
+
+    el('h-union').innerHTML = c.union !== null
+      ? '= ' + fmtAmt(c.union, true) + (c.extra !== null ? (c.extra < 0 ? ' · 환급금 ' + fmtAmt(Math.abs(c.extra)) : ' · 추가분담금 ' + fmtAmt(c.extra)) : '')
+      : '';
+
+    if (c.margin !== null) {
+      el('h-new').innerHTML = '안전마진 ' + (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin, true);
+    } else {
+      el('h-new').innerHTML = '';
+    }
+  }
+
+  /* ================= 입력값 반영 ================= */
+  function fillInputs() {
+    el('f-name').value = state.name || '';
+    el('f-area').value = state.area || '';
+    el('f-price').value = state.price || '';
+    el('f-deposit').value = state.deposit || '';
+    el('f-appraisal').value = state.appraisal || '';
+    el('f-ratio').value = state.ratio || '';
+    el('f-rights').value = state.rights || '';
+    el('f-union').value = state.unionPrice || '';
+    el('f-new').value = state.newPrice || '';
+    syncRightsMode();
+  }
+
+  function syncRightsMode() {
+    var direct = state.rightsMode === 'direct';
+    el('rightsField').hidden = !direct;
+    el('f-ratio').readOnly = direct;
+    el('btnRightsMode').textContent = direct ? '자동 계산' : '직접 입력';
+    el('f-ratio').style.opacity = direct ? '.55' : '1';
+  }
+
+  function clearPresetMark() {
+    if (state._source || state._filledAt || state._note) {
+      delete state._source; delete state._filledAt; delete state._note;
+    }
+    if (state.presetId) { state.presetId = null; renderPresets(); }
+    updateAfStatus();
+  }
+
+  function onChange() {
+    render();
+    scheduleSave();
+  }
+
+  /* ================= 초기화/프리셋 적용 ================= */
+  function applyState(next) {
+    state = normalizeState(next);
+    fillInputs();
+    renderUnionChips();
+    renderPresets();
+    render();
+    scheduleSave();
+  }
+
+  function applyPreset(p) {
+    applyState({
+      name: p.memo, area: p.area, price: p.price, appraisal: p.appraisal, ratio: p.ratio,
+      deposit: p.deposit, unionPrice: p.unionPrice, newPrice: p.newPrice || '',
+      rightsMode: 'ratio', rights: '',
+      chips: p.chips, presetId: p.id
+    });
+    toast(p.name + ' 조건을 불러왔어요');
+  }
+
+  /* ================= 저장/불러오기 ================= */
+  function saveItem() {
+    var c = compute(state);
+    var id = 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var name = (state.name || '').trim() || '이름 없는 매물';
+    var rec = {
+      id: id, name: name, savedAt: Date.now(),
+      state: JSON.parse(JSON.stringify(state)),
+      snap: { price: c.price, init: c.init, extra: c.extra, total: c.total }
+    };
+    try {
+      localStorage.setItem(K_ITEM + id, JSON.stringify(rec));
+    } catch (e) {
+      toast('저장 공간이 부족해요');
+      return;
+    }
+    pendingDel = null;
+    renderSaved();
+    toast('저장했어요 · ' + name);
+  }
+
+  function loadItem(id) {
+    var raw = null;
+    try { raw = localStorage.getItem(K_ITEM + id); } catch (e) {}
+    if (!raw) { toast('이 매물을 찾을 수 없어요'); renderSaved(); return; }
+    var rec;
+    try { rec = JSON.parse(raw); } catch (e) { return; }
+    applyState(rec.state);
+    pendingDel = null;
+    renderSaved();
+    toast(rec.name + ' 불러왔어요');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function deleteItem(id) {
+    try { localStorage.removeItem(K_ITEM + id); } catch (e) {}
+    pendingDel = null;
+    renderSaved();
+    toast('삭제했어요');
+  }
+
+  /* ================= 카톡 요약 ================= */
+  function buildText() {
+    var c = compute(state);
+    var L = [];
+    var title = (state.name || '').trim() || '재개발 매수 조건';
+    L.push('▪️ ' + title);
+    L.push('▪️ TUMI 재개발 매수 시뮬레이션 · ' + dateStr);
+    L.push('');
+    if (c.init !== null) L.push('▪️ 초기투자금 ' + fmtAmt(c.init) + ' (매매가 − 기보증금)');
+    if (c.extra !== null) L.push('▪️ ' + (c.extra < 0 ? '예상 환급금 ' : '예상 추가분담금 ') + fmtAmt(Math.abs(c.extra)));
+    if (c.total !== null) L.push('▪️ 준공까지 총 매수원가 ' + fmtAmt(c.total));
+    if (c.margin !== null) {
+      L.push('▪️ 예상 안전마진 ' + (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin));
+    }
+    L.push('');
+    if (c.price !== null) L.push('▫️ 매매가 ' + fmtAmt(c.price));
+    if (c.appraisal !== null) L.push('▫️ 감정평가액 ' + fmtAmt(c.appraisal));
+    if (c.ratio !== null) L.push('▫️ 추정 비례율 ' + fmtPct(c.ratio) + '%');
+    if (c.rights !== null) L.push('▫️ 권리가액 ' + fmtAmt(c.rights));
+    if (c.p !== null) L.push('▫️ 프리미엄(P) ' + fmtAmt(c.p));
+    if ((state.deposit || '').trim() !== '') L.push('▫️ 기보증금 ' + fmtAmt(c.deposit));
+    if (c.union !== null) L.push('▫️ 조합원분양가 ' + fmtAmt(c.union) + ((state.area || '').trim() ? ' (' + state.area.trim() + ')' : ''));
+    if (c.newPrice !== null) L.push('▫️ 예상 신축 시세 ' + fmtAmt(c.newPrice));
+    L.push('');
+    L.push('※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며, 최종 분담금은 조합 총회 및 개인 보유 상황에 따라 달라질 수 있습니다.');
+    L.push('투미재개발부동산중개법인');
+    return L.join('\n');
+  }
+
+  function copyText(txt) {
+    var show = function (copied) {
+      el('copyText').value = txt;
+      el('cpTitle').textContent = copied ? '복사했어요 · 카톡에 붙여넣기 하세요' : '아래 내용을 길게 눌러 복사하세요';
+      el('copyPanel').classList.add('show');
+      var ta = el('copyText');
+      setTimeout(function () {
+        try { ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length); } catch (e) {}
+      }, 90);
+      toast(copied ? '카톡 요약을 복사했어요' : '길게 눌러 복사해 주세요');
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(txt).then(function () { show(true); }, function () { show(legacyCopy(txt)); });
+    } else {
+      show(legacyCopy(txt));
+    }
+  }
+
+  function legacyCopy(txt) {
+    var ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-2000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    var ok = false;
+    try {
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, txt.length);
+      ok = document.execCommand('copy');
+    } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return !!ok;
+  }
+
+  function hideCopyPanel() { el('copyPanel').classList.remove('show'); }
+
+  /* ================= 캡처 모드 ================= */
+  var exitTimer = null;
+  function showExit() {
+    var b = el('exitCapture');
+    b.classList.add('show');
+    if (exitTimer) clearTimeout(exitTimer);
+    exitTimer = setTimeout(function () { b.classList.remove('show'); }, 2400);
+  }
+  function enterCapture() {
+    document.body.classList.add('capture');
+    window.scrollTo(0, 0);
+    showExit();
+    toast('탭하면 편집 버튼이 나타나요', 1600);
+    requestAnimationFrame(function () {
+      requestAnimationFrame(fitCard);
+    });
+  }
+  function fitCard() {
+    var card = el('captureCard');
+    card.style.transform = '';
+    card.style.transformOrigin = 'top center';
+    var rect = card.getBoundingClientRect();
+    var avail = window.innerHeight - rect.top - 26;
+    if (avail > 200 && rect.height > avail) {
+      var s = Math.max(0.7, avail / rect.height);
+      card.style.transform = 'scale(' + (Math.round(s * 1000) / 1000) + ')';
+    }
+  }
+  function exitCapture() {
+    document.body.classList.remove('capture');
+    el('captureCard').style.transform = '';
+    if (exitTimer) clearTimeout(exitTimer);
+    el('exitCapture').classList.remove('show');
+  }
+  function nudgeExit() {
+    if (!document.body.classList.contains('capture')) return;
+    showExit();
+  }
+
+  /* ================= 토스트 ================= */
+  var toastTimer = null;
+  function toast(msg, ms) {
+    var t = el('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, ms || 2200);
+  }
+
+  /* ================= 이벤트 ================= */
+  function bind() {
+    /* 카페 매물 링크 — 입력할 때마다 저장 */
+    el('f-cafe').addEventListener('input', function () {
+      saveCafeUrl(el('f-cafe').value);
+    });
+    el('f-cafe').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); parseCafe(); }
+    });
+    el('btnCafeClear').addEventListener('click', function () {
+      saveCafeUrl('');
+      el('f-cafe').value = '';
+      setMsg('afMsg', 'load', '');
+      el('f-cafe').focus();
+      toast('저장한 링크를 지웠어요');
+    });
+
+    /* 앱 자체 자동 채우기 */
+    el('btnParseCafe').addEventListener('click', parseCafe);
+    el('btnOpenPaste').addEventListener('click', openPaste);
+    el('pasteClose').addEventListener('click', function () { closePaste(); });
+    el('btnPasteFill').addEventListener('click', parseText);
+
+    /* 텍스트 입력 */
+    var map = [
+      ['f-name', 'name'], ['f-area', 'area'], ['f-price', 'price'], ['f-deposit', 'deposit'],
+      ['f-appraisal', 'appraisal'], ['f-union', 'unionPrice'], ['f-new', 'newPrice']
+    ];
+    map.forEach(function (m) {
+      var node = el(m[0]);
+      node.addEventListener('input', function () {
+        state[m[1]] = node.value;
+        clearPresetMark();
+        onChange();
+      });
+    });
+
+    /* 비례율 */
+    el('f-ratio').addEventListener('input', function () {
+      state.ratio = el('f-ratio').value;
+      if (state.rightsMode === 'direct') {
+        state.rightsMode = 'ratio';
+        syncRightsMode();
+      }
+      clearPresetMark();
+      onChange();
+    });
+
+    /* 권리가액 직접 */
+    el('f-rights').addEventListener('input', function () {
+      state.rights = el('f-rights').value;
+      clearPresetMark();
+      onChange();
+    });
+
+    el('btnRightsMode').addEventListener('click', function () {
+      if (state.rightsMode === 'direct') {
+        state.rightsMode = 'ratio';
+      } else {
+        state.rightsMode = 'direct';
+        var c = compute(state);
+        if (c.rights !== null) state.rights = String(Math.round(c.rights));
+        el('f-rights').value = state.rights || '';
+      }
+      syncRightsMode();
+      onChange();
+    });
+
+    /* 분양가 칩 */
+    el('unionChips').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.chip') : null;
+      if (!b) return;
+      var v = b.getAttribute('data-v');
+      var a = b.getAttribute('data-a');
+      if (v) {
+        state.unionPrice = v;
+        el('f-union').value = v;
+        if (a) { state.area = a; el('f-area').value = a; }
+      } else {
+        el('f-union').focus();
+      }
+      clearPresetMark();
+      renderUnionChips();
+      onChange();
+    });
+
+    /* 프리셋 */
+    el('presetRow').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.preset') : null;
+      if (!b) return;
+      var id = b.getAttribute('data-id');
+      for (var i = 0; i < PRESETS.length; i++) {
+        if (PRESETS[i].id === id) { applyPreset(PRESETS[i]); return; }
+      }
+    });
+
+    /* 저장 목록 */
+    el('savedList').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-act]') : null;
+      if (!b) return;
+      var id = b.getAttribute('data-id');
+      if (b.getAttribute('data-act') === 'load') { loadItem(id); return; }
+      if (pendingDel === id) {
+        if (delTimer) clearTimeout(delTimer);
+        deleteItem(id);
+      } else {
+        pendingDel = id;
+        renderSaved();
+        if (delTimer) clearTimeout(delTimer);
+        delTimer = setTimeout(function () { pendingDel = null; renderSaved(); }, 4000);
+      }
+    });
+
+    /* 하단 버튼 */
+    el('btnSave').addEventListener('click', saveItem);
+    el('btnCapture').addEventListener('click', enterCapture);
+    el('exitCapture').addEventListener('click', exitCapture);
+    el('captureCard').addEventListener('click', nudgeExit);
+
+    el('btnCopy').addEventListener('click', function () {
+      copyText(buildText());
+    });
+    el('copyClose').addEventListener('click', hideCopyPanel);
+    var printBtn = el('btnPrint');
+    if (printBtn) printBtn.addEventListener('click', function () {
+      exitCapture();
+      setTimeout(function () { window.print(); }, 60);
+    });
+
+    /* 초기화 (2단계 확인) */
+    el('btnReset').addEventListener('click', function () {
+      var b = el('btnReset');
+      if (!resetArmed) {
+        resetArmed = true;
+        b.textContent = '↺?';
+        b.style.color = 'var(--down)';
+        toast('한 번 더 누르면 입력을 비웁니다');
+        if (resetTimer) clearTimeout(resetTimer);
+        resetTimer = setTimeout(disarmReset, 3000);
+        return;
+      }
+      disarmReset();
+      applyState(blankState());
+      clearNotices();
+      toast('입력은 비웠어요 · 저장한 매물은 그대로입니다');
+    });
+    function disarmReset() {
+      resetArmed = false;
+      var b = el('btnReset');
+      b.textContent = '↺';
+      b.style.color = '';
+      if (resetTimer) clearTimeout(resetTimer);
+    }
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        if (el('pastePanel').classList.contains('show')) { closePaste(); return; }
+        exitCapture();
+      }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) saveCurrent();
+    });
+
+    /* 같은 브라우저 다른 탭에서 조건이 바뀌었을 때 */
+    window.addEventListener('storage', function (ev) {
+      if (!ev || ev.key !== K_CURRENT || !ev.newValue) return;
+      try {
+        var next = normalizeState(JSON.parse(ev.newValue));
+        if (JSON.stringify(next) === JSON.stringify(state)) return;
+        state = next;
+        fillInputs();
+        renderUnionChips();
+        renderPresets();
+        render();
+        toast('다른 탭에서 조건이 바뀌어 새로 불러왔어요', 2600);
+      } catch (e) {}
+    });
+    window.addEventListener('resize', function () {
+      if (document.body.classList.contains('capture')) fitCard();
+    });
+  }
+
+  /* ================= 시작 ================= */
+  function init() {
+    dateStr = todayStr();
+    renderPresets();
+    if (!loadCurrent()) {
+      state = Object.assign(blankState(), {
+        name: PRESETS[0].memo, area: PRESETS[0].area,
+        price: PRESETS[0].price, appraisal: PRESETS[0].appraisal, ratio: PRESETS[0].ratio,
+        deposit: PRESETS[0].deposit, unionPrice: PRESETS[0].unionPrice,
+        newPrice: PRESETS[0].newPrice || '',
+        chips: PRESETS[0].chips, presetId: PRESETS[0].id
+      });
+    }
+    fillInputs();
+    renderUnionChips();
+    renderPresets();
+    render();
+    renderSaved();
+    loadCafeUrl();
+    loadNotices();
+    initPhoto();
+    checkServerStatus();
+    bind();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>
