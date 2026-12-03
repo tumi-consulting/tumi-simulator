@@ -384,6 +384,33 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(parsed["state"]["loan"], "1.5")
         self.assertEqual(parsed["state"]["deposit"], "3")
 
+    def test_mortgage_row_and_dash_lease_not_double_counted(self):
+        """한남5구역 물건표: 임대 '-', 매도인근저당 20억, 실투자금 22억.
+
+        매매가−실투자금(20억)을 보증금으로 역산하면 근저당 20억과 중복되므로 보증금은 0이다.
+        """
+        text = """한남 5구역 단독주택 매매 42억
+매매금액 4,200,000,000
+임대 -
+매도인근저당 2,000,000,000
+실투자금 2,200,000,000
+46평 조합원분양가 3,188,000,000
+"""
+        parsed = sim.extract(text, "")
+        st = parsed["state"]
+        self.assertEqual(st["price"], "42")
+        self.assertEqual(st["loan"], "20")
+        self.assertEqual(st["deposit"], "0")
+        self.assertFalse(any("초기투자금" in w for w in parsed["warnings"]))
+
+    def test_deposit_mismatch_warning_accounts_for_loan(self):
+        """보증금+대출금 합이 매매가−초투와 맞으면 경고하지 않는다."""
+        parsed = sim.extract(
+            "마천2구역 / 매매 10억 / 보증금 2억 / 대출금 3억 / 초기투자금 5억", "마천2구역"
+        )
+        self.assertEqual(parsed["state"]["deposit"], "2")
+        self.assertFalse(any("초기투자금" in w for w in parsed["warnings"]))
+
 
 class Macheon3OcrTest(unittest.TestCase):
     """마천3구역 모니터 사진 3장(2026-12-03) — 라이브 OCR 결과 그대로.
@@ -508,6 +535,30 @@ class VisionJsonTest(unittest.TestCase):
         self.assertEqual(parsed["state"]["deposit"], "7.7")
         self.assertEqual(parsed["fields"]["deposit"]["from"], "본문 표기")
         self.assertTrue(any("초기투자금" in w for w in parsed["warnings"]))
+
+    def test_vision_lease_dash_and_mortgage_not_double_counted(self):
+        """한남5구역 표: 임대 '-', 매도인근저당 20억, 실투자금 22억 → 기보증금 0·대출금 20억."""
+        obj = {
+            "districtName": "한남5구역",
+            "buyManwon": 420000,
+            "depositManwon": "-",
+            "initialManwon": 220000,
+            "loanManwon": 200000,
+            "appraisalManwon": None,
+            "ratioPct": None,
+            "unionPriceManwon": 318800,
+            "rightsManwon": 199548.2,
+            "newPriceManwon": None,
+            "notes": "21994 물건표",
+        }
+        parsed = sim.state_from_vision(obj)
+        st = parsed["state"]
+        self.assertEqual(st["price"], "42")
+        self.assertEqual(st["deposit"], "0")
+        self.assertEqual(st["loan"], "20")
+        self.assertEqual(parsed["fields"]["deposit"]["from"], "본문 표기(임대 없음)")
+        # 대출금을 보증금으로 중복 계산하지 않으므로 초기투자금 경고도 없다
+        self.assertFalse(any("초기투자금" in w for w in parsed["warnings"]))
 
     def test_vision_blank_falls_back(self):
         self.assertTrue(sim._vision_blank({"districtName": None, "buyManwon": None}))

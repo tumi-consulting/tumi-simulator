@@ -967,6 +967,8 @@ _BARE_BAD = re.compile(r"(?:세대|가구|평형|평|㎡|m²|년|월|일|층|%|�
 # 표에 '※ 금액단위: 만원'처럼 공통 단위가 적힌 캡처에서는 '36,264'·'110,000'처럼
 # 단위 없이 적힌 숫자도 만원 금액이다.
 _MAN_UNIT_CONTEXT = re.compile(r"(?:금액\s*)?단위\s*[:：]?\s*만\s*원")
+# 단위 없이 원으로만 적힌 금액: '1,000' 묶음 3개 이상 또는 9자리 이상 숫자
+_WON_BARE = re.compile(r"(\d{1,3}(?:,\d{3}){2,}|\d{9,})")
 _BARE_AMT = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,7}(?:\.\d+)?)(?![\d.,])")
 _BARE_TAIL_BAD = re.compile(
     r"[ \t]*(?:%|㎡|m²|평|세대|가구|년|월|일|층|호|번|개|명|대|억|만|조|원)"
@@ -976,6 +978,28 @@ _BARE_TAIL_BAD = re.compile(
 def has_man_unit_context(text):
     """'※ 금액단위: 만원' 같은 공통 단위 표기가 있는지."""
     return bool(text and _MAN_UNIT_CONTEXT.search(text))
+
+
+def _won_amount(text, start, end, used=None):
+    """'4,200,000,000'처럼 단위 없이 원 단위로만 적힌 금액을 읽는다.
+
+    표 캡처에는 '※ 금액단위: 만원' 없이 4,200,000,000처럼 원 단위로 적힌 칸이 있다.
+    1억 미만 숫자·날짜·전화번호와 헷갈리지 않게 '1,000' 세 자리 묶음이 3개 이상인
+    숫자(8자리 이상)만 원 금액으로 본다(만원 단위 표라면 그런 자릿수가 나오지 않는다).
+    """
+    for m in _WON_BARE.finditer(text, start, end):
+        if used and m.start() in used:
+            continue
+        if _BARE_TAIL_BAD.match(text, m.end()):
+            continue
+        try:
+            n = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        if n < 100000000:
+            continue
+        return {"eok": round(n / 100000000.0, 4), "raw": m.group(1), "at": m.start()}
+    return None
 
 
 def _bare_amount(text, start, end, used=None):
@@ -1033,7 +1057,7 @@ def read_money(text, start, window=28, used=None, man=False):
         if bare:
             return bare
     if not m:
-        return None
+        return _won_amount(text, start, end, used)
     total = _part_to_eok(m.group(1), m.group(2))
     if total is None:
         return None
@@ -1269,11 +1293,16 @@ def find_apply_type(*texts):
 KW = {
     "price": [r"매매가", r"매도가", r"매매금액", r"매매"],
     "appraisal": [r"감정평가액", r"감정평가", r"감정가", r"감정가액", r"감정"],
-    "chodu": [r"초기투자금", r"초기투자비", r"초투금", r"초투"],
+    "chodu": [r"실투자금", r"초기투자금", r"초기투자비", r"초투금", r"초투"],
     "deposit": [r"기보증금", r"임대보증금", r"전세보증금", r"보증금", r"전세"],
     # 대출금·융자는 초기투자금 차감 기준을 고르는 항목이라 따로 뽑는다.
     # '대출 가능/한도/이자' 같은 안내 문구 뒤 숫자는 대출금이 아니므로 건너뛴다.
+    # 물건표의 '매도인근저당'·'근저당'·'채권최고액'도 매도인의 대출금이다.
     "loan": [
+        r"매도인\s*근저당",
+        r"근저당",
+        r"채권최고액",
+        r"채권최고",
         r"대출금",
         r"융자금",
         r"대출(?!\s*(?:가능|한도|이자|금리|상환|승계|금액|문의))",
@@ -1288,7 +1317,7 @@ KW = {
         r"신축\s*시세",
         r"입주권\s*시세",
     ],
-    "rights": [r"권리가액", r"권리가"],
+    "rights": [r"권리가액", r"권리가", r"총\s*전자산\s*평가액", r"전자산\s*평가액"],
 }
 
 RATIO_KW = [r"추정\s*비례율", r"지분\s*비례율", r"비례율"]
@@ -1437,23 +1466,24 @@ def extract(text, title=""):
 
     # 기보증금: 표에 보증금이 적혀 있으면 그 값을 그대로 쓴다.
     # 매매가−초투 역산은 보증금이 아예 없을 때만(역산으로 명시된 보증금을 덮어쓰지 않는다).
+    # 표가 '실투자금'이면 대출금이 이미 빠진 금액이라 대출금을 빼고 보증금을 추정한다.
     deposit = None
     deposit_from = ""
     if d_val is not None:
         deposit = d_val
         deposit_from = "본문 표기"
-        if p_val is not None and c_val is not None and abs(d_val - (p_val - c_val)) > 0.05:
+        want = p_val - d_val - (l_val or 0) if p_val is not None else None
+        if want is not None and c_val is not None and abs(c_val - want) > 0.05:
             warnings.append(
-                "표의 초기투자금(%s)과 매매가−보증금(%s)이 달라요. 보증금 표기를 그대로 넣었어요."
-                % (_label(c_val), _label(p_val - d_val))
+                "표의 초기투자금(%s)과 매매가−보증금(대출금 반영, %s)이 달라요. 보증금 표기를 그대로 넣었어요."
+                % (_label(c_val), _label(want))
             )
     elif p_val is not None and c_val is not None:
-        deposit = round(p_val - c_val, 4)
-        deposit_from = "초투 역산"
-        if deposit < 0:
-            deposit = None
-            deposit_from = ""
-            warnings.append("초투가 매매가보다 커서 기보증금을 역산하지 못했어요.")
+        net = bool(chodu and "실투자금" in (chodu.get("keyword") or ""))
+        deposit, dep_warn = _inverse_deposit(p_val, c_val, l_val, net=net)
+        deposit_from = "초투 역산" if deposit is not None else ""
+        if dep_warn:
+            warnings.append(dep_warn)
 
     zone = find_zone(head, body)
     kind, trade = find_prop_type(head, body)
@@ -1878,12 +1908,16 @@ VISION_JSON_PROMPT = (
     "3. 금액(…Manwon)은 모두 만원 단위 정수로 환산한다. '23억'→230000, '7억 7,000만원'→77000, "
     "'6억3000'→63000, '36,264만원'→36264. 사진에 '※ 금액단위: 만원'이 적혀 있으면 숫자 그대로 만원이다. "
     "초기투자금은 initialManwon, 권리가액은 rightsManwon에 넣는다.\n"
-    "4. 보증금(전세금)이 사진에 적혀 있으면 반드시 그 값을 depositManwon에 넣는다. "
-    "매매가에서 초기투자금을 뺀 값으로 바꾸거나 따로 계산하지 마라.\n"
+    "4. 보증금(전세금·임대)이 사진에 적혀 있으면 반드시 그 값을 depositManwon에 넣는다. "
+    "'임대: -'·'보증금 없음'처럼 적혀 있으면 null이 아니라 0으로 넣는다. "
+    "'매도인근저당'·'근저당'·'채권최고액'은 매도인의 대출금이므로 loanManwon에 넣는다. "
+    "'실투자금'은 initialManwon(초기투자금)이다. "
+    "매매가에서 초기투자금을 뺀 값으로 보증금을 바꾸거나 따로 계산하지 마라.\n"
     "5. 면적: 대지지분은 '대지지분'·'대지'라고 적힌 칸의 값, 전용면적은 '전용면적'이라고 적힌 칸의 값을 ㎡ 숫자로 넣는다. "
     "'공급면적'·'건물면적'은 전용면적으로 쓰지 않는다. '0㎡'처럼 비어 있는 칸(미입력)은 무시하고 다른 사진의 유효한 값을 쓴다. "
     "평으로만 적혀 있으면 areaText에 원문을 넣고 landAreaSqm·exclusiveAreaSqm는 null로 둔다.\n"
-    "6. 사진에 없는 값은 지어내지 말고 null로 둔다. 비례율(ratioPct)이 보이지 않으면 null.\n"
+    "6. 사진에 없는 값은 지어내지 말고 null로 둔다. 비례율(ratioPct)이 보이지 않으면 null. "
+    "'총전자산평가액'·'권리가액'·'권리가' 칸은 권리가액(rightsManwon)이다.\n"
     "7. districtName은 구역·매물명이다('마천3구역', '성북2구역', '사당15구역' 등). '○○ 투자 포인트' 같은 화면 제목·배너 문구는 구역명이 아니다(그런 것만 보이면 null). "
     "applyType은 '59타입'·'84A타입' 같은 조합원 분양 신청 타입이다.\n"
     "8. notes에는 어느 사진에서 무엇을 읽었는지 짧게 적는다.\n"
@@ -1932,6 +1966,43 @@ def _manwon(value):
 
 def _sqm(num):
     return ("%g" % round(num, 4)) + "㎡"
+
+
+# 표의 '임대 -'·'보증금 없음'은 금액이 아니라 '0원'이라는 표시다.
+_ZERO_MARKERS = {"-", "–", "—", "없음", "없", "미정", "해당없음", "해당없슴", "n/a", "na"}
+
+
+def _is_zero_marker(value):
+    """'-'·'없음'처럼 '0원'을 뜻하는 표기를 찾는다(빈칸과 구분)."""
+    if value is None or isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return float(value) == 0
+    s = str(value).strip().replace(" ", "")
+    return s in _ZERO_MARKERS
+
+
+def _inverse_deposit(p_val, c_val, l_val, net=False):
+    """초기투자금에서 기보증금을 역산한다. 대출금을 보증금으로 중복 계산하지 않는다.
+
+    net=True — '실투자금'처럼 대출금이 이미 빠진 금액이다. 매매가−실투자금 = (기보증금+대출금)이므로
+    대출금을 빼고 남은 만큼만 보증금이고, 남은 금액이 대출금 이하이면 임대(보증금)는 없는 것이다
+    (한남5구역 42억/실투자금 22억/근저당 20억 → 보증금 0).
+    net=False — '초기투자금'은 매매가−보증금이라 대출금과 무관하다(매매 7.5억/초투 6.8억/대출금 3억).
+    → (보증금 억원, 경고문)
+    """
+    if p_val is None or c_val is None:
+        return None, ""
+    gap = round(p_val - c_val, 4)
+    if gap <= 0:
+        return None, "초투가 매매가보다 커서 기보증금을 역산하지 못했어요."
+    if not net:
+        return gap, ""
+    loan = l_val or 0
+    if loan > 0 and gap <= loan + 0.05:
+        return 0.0, ""
+    dep = round(gap - loan, 4)
+    return (dep if dep > 0 else 0.0), ""
 
 
 def _json_obj_from_text(text):
@@ -2093,6 +2164,12 @@ def state_from_vision(obj):
     initial = _manwon(obj.get("initialManwon"))
     dep = _manwon(obj.get("depositManwon"))
     loan = _manwon(obj.get("loanManwon"))
+    # 표의 '임대 -'·'보증금 없음'은 빈칸이 아니라 0원이다. 근저당 '-'도 대출금 0.
+    dep_raw_zero = _is_zero_marker(obj.get("depositManwon"))
+    if dep_raw_zero:
+        dep = 0
+    if _is_zero_marker(obj.get("loanManwon")):
+        loan = 0
     union = _manwon(obj.get("unionPriceManwon"))
     newp = _manwon(obj.get("newPriceManwon"))
     rights = _manwon(obj.get("rightsManwon"))
@@ -2108,22 +2185,26 @@ def state_from_vision(obj):
 
     warnings = []
 
-    # 보증금은 적혀 있으면 그대로. 초기투자금이 있고 보증금이 없을 때만 역산한다.
+    # 보증금은 적혀 있으면 그대로. '-·없음'은 0원으로 본다. 초기투자금이 있고
+    # 보증금이 아예 없을 때만 역산하되, 대출금을 보증금으로 중복 계산하지 않는다.
     deposit = None
     deposit_from = ""
-    if d_val is not None:
+    if dep_raw_zero:
+        deposit, deposit_from = 0.0, "본문 표기(임대 없음)"
+    elif d_val is not None:
         deposit, deposit_from = d_val, "본문 표기"
-        if p_val is not None and c_val is not None and abs(d_val - (p_val - c_val)) > 0.05:
+        want = p_val - d_val - (l_val or 0) if p_val is not None else None
+        if want is not None and c_val is not None and abs(c_val - want) > 0.05:
             warnings.append(
-                "표의 초기투자금(%s)과 매매가−보증금(%s)이 달라요. 보증금 표기를 그대로 넣었어요."
-                % (_label(c_val), _label(p_val - d_val))
+                "표의 초기투자금(%s)과 매매가-보증금(대출금 반영, %s)이 달라요. 보증금 표기를 그대로 넣었어요."
+                % (_label(c_val), _label(want))
             )
     elif p_val is not None and c_val is not None:
-        deposit = round(p_val - c_val, 4)
-        deposit_from = "초투 역산"
-        if deposit < 0:
-            deposit, deposit_from = None, ""
-            warnings.append("초투가 매매가보다 커서 기보증금을 역산하지 못했어요.")
+        # Vision에는 라벨 구분이 없으니 대출금을 보증금으로 중복 계산하지 않는 쪽으로 보수적으로 잡는다.
+        deposit, dep_warn = _inverse_deposit(p_val, c_val, l_val, net=True)
+        deposit_from = "초투 역산" if deposit is not None else ""
+        if dep_warn:
+            warnings.append(dep_warn)
 
     apply_type = ""
     at_raw = str(obj.get("applyType") or "")
