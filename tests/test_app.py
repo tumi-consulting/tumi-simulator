@@ -374,6 +374,30 @@ class RouteTest(unittest.TestCase):
         # 사진 여러 장을 한 번에 보내는 자리(images 배열)
         self.assertIn("images: items.map", html)
 
+    def test_static_icon_and_manifest(self):
+        """홈 화면 아이콘·manifest(설치형 앱) 파일이/static 경로로 서빙된다."""
+        r = self.client.get("/static/icon-512.png")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers.get("Content-Type"), "image/png")
+        self.assertEqual(self.client.get("/static/icon-192.png").status_code, 200)
+
+        m = self.client.get("/static/manifest.json")
+        self.assertEqual(m.status_code, 200)
+        self.assertIn("application/json", m.headers.get("Content-Type", ""))
+        data = m.get_json()
+        self.assertEqual(data["name"], "TUMI 시뮬레이터")
+        self.assertEqual(data["short_name"], "TUMI 시뮬")
+        self.assertEqual(data["start_url"], "/")
+        self.assertEqual(data["display"], "standalone")
+        self.assertEqual(data["background_color"], "#F8F7F4")
+        self.assertEqual(data["theme_color"], "#FF6B00")
+        self.assertIn("/static/icon-512.png", [i["src"] for i in data["icons"]])
+
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('<link rel="icon" type="image/png" href="/static/icon-512.png">', html)
+        self.assertIn('<link rel="apple-touch-icon" href="/static/icon-512.png">', html)
+        self.assertIn('<link rel="manifest" href="/static/manifest.json">', html)
+
     def test_index_preset_section_removed(self):
         """'빠른 프리셋' 카드 영역은 화면에서 완전히 뺐다."""
         html = self.client.get("/").get_data(as_text=True)
