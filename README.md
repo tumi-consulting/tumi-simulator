@@ -45,7 +45,7 @@ gunicorn app:app --workers 2 --threads 4 --timeout 120 --bind 0.0.0.0:8000
 | `NAVER_NID_AUT`, `NAVER_NID_SES` | 선택 | 네이버 로그인 쿠키. **일반 카페 주소**(`cafe.naver.com/real9990/46180`)를 읽을 때 필요합니다. 없으면 공유 링크(`naver.me/…`)만 동작합니다. |
 | `NAVER_COOKIE` | 선택 | 위 두 쿠키 대신 `NID_AUT=…; NID_SES=…` 문자열 전체를 넣어도 됩니다. |
 | `OPENAI_API_KEY` | 선택 | 화면 사진 OCR(OpenAI). 모델은 `OPENAI_VISION_MODEL`(기본 `gpt-4o-mini`). |
-| `GEMINI_API_KEY` | 선택 | 화면 사진 OCR(Google). 모델은 `GEMINI_VISION_MODEL`(기본 `gemini-2.5-flash`). |
+| `GEMINI_API_KEY` | 선택 | 화면 사진 OCR(Google). 모델은 `GEMINI_VISION_MODEL`(기본 `gemini-3.5-flash-lite`). |
 | `RATE_LIMIT_PER_MIN` | 선택 | IP별 1분 요청 제한(기본 90, 0이면 해제). |
 | `APP_USERNAME`, `APP_PASSWORD` | 선택 | 둘 다 넣으면 사이트 전체에 브라우저 기본 인증(아이디·비밀번호 창)이 걸립니다. 직원에게만 주소를 쓰게 하려면 설정하세요. `/api/health`는 배포 서비스 상태 체크를 위해 열려 있습니다. |
 | `PORT` | 선택 | 로컬 실행 포트(기본 5000). 배포 서비스는 자동 주입합니다. |

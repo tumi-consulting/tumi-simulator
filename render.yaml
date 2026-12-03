@@ -23,6 +23,9 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      # 무료 티어에 있고 이미지 입력을 받는 모델 (2.5-flash는 2026-12-01 종료)
+      - key: GEMINI_VISION_MODEL
+        value: gemini-3.5-flash-lite
       - key: RATE_LIMIT_PER_MIN
         value: "90"
       # 사이트 전체 기본 인증 (직원만 쓰게 하려면 설정)

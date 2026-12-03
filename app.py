@@ -1508,7 +1508,7 @@ def _ocr_openai(mime, b64):
 
 def _ocr_gemini(mime, b64):
     key = os.environ.get("GEMINI_API_KEY")
-    model = os.environ.get("GEMINI_VISION_MODEL", "gemini-2.5-flash")
+    model = os.environ.get("GEMINI_VISION_MODEL", "gemini-3.5-flash-lite")
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s"
         % (quote(model, safe=""), quote(key, safe=""))
