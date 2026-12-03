@@ -337,7 +337,7 @@
   .card-sub{ margin-top:4px; font-size:12px; color:var(--c-ink2); font-weight:500; }
 
   .hero{ margin-top:15px; }
-  .hero-label{ font-size:11.5px; font-weight:700; color:var(--c-ink3); letter-spacing:.02em; }
+  .hero-label{ font-size:11.5px; font-weight:800; color:var(--c-ink2); letter-spacing:.02em; }
   .hero-value{
     margin-top:1px; font-size:31px; line-height:1.12; font-weight:800; letter-spacing:-.045em;
     color:var(--c-ink);
@@ -347,7 +347,7 @@
 
   .duo{ display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:13px; }
   .tile{ background:var(--c-paper2); border:1px solid var(--c-line2); border-radius:13px; padding:11px 12px 10px; min-width:0; }
-  .tile-label{ font-size:10.5px; font-weight:700; color:var(--c-ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile-label{ font-size:10.5px; font-weight:800; color:var(--c-ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .tile-value{ margin-top:3px; font-size:17px; font-weight:800; letter-spacing:-.035em; line-height:1.2; color:var(--c-ink); }
   .tile-note{ margin-top:3px; font-size:10px; color:var(--c-ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
@@ -371,6 +371,7 @@
     padding:6.5px 0; border-bottom:1px solid var(--c-line2); font-size:12.5px;
   }
   .spec-k{ color:var(--c-ink2); font-weight:500; }
+  .spec-k.emph{ color:var(--c-ink); font-weight:800; }
   .spec-v{ font-weight:700; color:var(--c-ink); letter-spacing:-.01em; white-space:nowrap; }
   .spec-v.mute{ color:var(--c-ink3); font-weight:600; }
   .spec-empty{ padding:14px 0 6px; font-size:12px; color:var(--c-ink3); text-align:center; }
@@ -665,9 +666,9 @@
 
       <div class="duo">
         <div class="tile">
-          <div class="tile-label" id="cExtraLabel">예상 추가분담금</div>
-          <div class="tile-value" id="cExtra">—</div>
-          <div class="tile-note" id="cExtraNote">조합원분양가 − 권리가액</div>
+          <div class="tile-label" id="cPremiumLabel">예상 프리미엄 (P)</div>
+          <div class="tile-value" id="cPremium">—</div>
+          <div class="tile-note" id="cPremiumNote">매매가 − 감정평가액</div>
         </div>
         <div class="tile">
           <div class="tile-label">준공까지 총 매수원가</div>
@@ -1534,11 +1535,11 @@
 
   function specRows(c) {
     var rows = [];
-    if (c.price !== null) rows.push(['매매가', fmtAmt(c.price)]);
+    if (c.price !== null) rows.push(['매매가', fmtAmt(c.price), true]);
     if (c.appraisal !== null) rows.push(['감정평가액', fmtAmt(c.appraisal)]);
     if (c.ratio !== null && c.appraisal !== null) rows.push(['추정 비례율', fmtPct(c.ratio) + '%']);
     if (c.rights !== null) rows.push(['권리가액', fmtAmt(c.rights)]);
-    if (c.p !== null) rows.push(['프리미엄 (P)', fmtAmt(c.p)]);
+    if (c.extra !== null) rows.push([c.extra < 0 ? '예상 환급금' : '예상 추가분담금', fmtAmt(Math.abs(c.extra))]);
     if ((state.deposit || '').trim() !== '') rows.push(['기보증금', fmtAmt(c.deposit)]);
     if ((state.loan || '').trim() !== '') rows.push(['대출금', fmtAmt(c.loan)]);
     if (c.union !== null) rows.push([unionLabel(), fmtAmt(c.union)]);
@@ -1558,17 +1559,8 @@
     el('cInit').textContent = c.init !== null ? fmtAmt(c.init) : '—';
     el('cInitSub').textContent = initSubText(c);
 
-    /* 추가분담금 */
-    if (c.extra !== null) {
-      var refund = c.extra < 0;
-      el('cExtraLabel').textContent = refund ? '예상 환급금' : '예상 추가분담금';
-      el('cExtra').textContent = fmtAmt(Math.abs(c.extra));
-      el('cExtraNote').textContent = refund ? '권리가액 − 조합원분양가' : '조합원분양가 − 권리가액';
-    } else {
-      el('cExtraLabel').textContent = '예상 추가분담금';
-      el('cExtra').textContent = '—';
-      el('cExtraNote').textContent = '조합원분양가 − 권리가액';
-    }
+    /* 프리미엄 (상단 타일) */
+    el('cPremium').textContent = c.p !== null ? fmtAmt(c.p) : '—';
 
     /* 총 매수원가 */
     el('cTotal').textContent = c.total !== null ? fmtAmt(c.total) : '—';
@@ -1588,7 +1580,7 @@
 
     el('cSpec').innerHTML = rows.length
       ? rows.map(function (r) {
-          return '<div class="spec-row"><span class="spec-k">' + esc(r[0]) + '</span><span class="spec-v">' + esc(r[1]) + '</span></div>';
+          return '<div class="spec-row"><span class="spec-k' + (r[2] ? ' emph' : '') + '">' + esc(r[0]) + '</span><span class="spec-v">' + esc(r[1]) + '</span></div>';
         }).join('')
       : '<div class="spec-empty">매매가와 감정평가액을 넣으면 상세 내역이 채워집니다</div>';
 
@@ -1747,7 +1739,7 @@
     L.push('▪️ TUMI 재개발 매수 시뮬레이션 · ' + dateStr);
     L.push('');
     if (c.init !== null) L.push('▪️ 초기투자금 ' + fmtAmt(c.init) + ' (' + initSubText(c) + ')');
-    if (c.extra !== null) L.push('▪️ ' + (c.extra < 0 ? '예상 환급금 ' : '예상 추가분담금 ') + fmtAmt(Math.abs(c.extra)));
+    if (c.p !== null) L.push('▪️ 예상 프리미엄 (P) ' + fmtAmt(c.p));
     if (c.total !== null) L.push('▪️ 준공까지 총 매수원가 ' + fmtAmt(c.total));
     if (c.margin !== null) {
       L.push('▪️ 예상 안전마진 ' + (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin));
@@ -1759,7 +1751,7 @@
     if (c.appraisal !== null) L.push('▫️ 감정평가액 ' + fmtAmt(c.appraisal));
     if (c.ratio !== null) L.push('▫️ 추정 비례율 ' + fmtPct(c.ratio) + '%');
     if (c.rights !== null) L.push('▫️ 권리가액 ' + fmtAmt(c.rights));
-    if (c.p !== null) L.push('▫️ 프리미엄(P) ' + fmtAmt(c.p));
+    if (c.extra !== null) L.push('▫️ ' + (c.extra < 0 ? '예상 환급금 ' : '예상 추가분담금 ') + fmtAmt(Math.abs(c.extra)));
     if ((state.deposit || '').trim() !== '') L.push('▫️ 기보증금 ' + fmtAmt(c.deposit));
     if ((state.loan || '').trim() !== '') L.push('▫️ 대출금 ' + fmtAmt(c.loan));
     if (c.union !== null) L.push('▫️ ' + unionLabel() + ' ' + fmtAmt(c.union));
@@ -1922,7 +1914,7 @@
   }
   function pngTileMetrics(ctx, t, w) {
     var inner = w - 24;
-    pngFont(ctx, 700, 10.5); var l = pngWrap(ctx, t.label, inner);
+    pngFont(ctx, 800, 10.5); var l = pngWrap(ctx, t.label, inner);
     pngFont(ctx, 800, 17); var v = pngWrap(ctx, t.value, inner);
     pngFont(ctx, 500, 10); var n = pngWrap(ctx, t.note, inner);
     var h = 11 + l.length * 14 + 3 + v.length * 21 + 3 + n.length * 13 + 10;
@@ -1937,8 +1929,8 @@
     ctx.lineWidth = 1;
     ctx.stroke();
     var tx = x + 12, ty = y + 11, i;
-    pngFont(ctx, 700, 10.5);
-    ctx.fillStyle = PNG_INK3;
+    pngFont(ctx, 800, 10.5);
+    ctx.fillStyle = PNG_INK2;
     for (i = 0; i < m.l.length; i++) { ctx.fillText(m.l[i], tx, ty); ty += 14; }
     ty += 3;
     pngFont(ctx, 800, 17);
@@ -1999,8 +1991,8 @@
 
     /* 초기투자금 */
     y += 15;
-    pngFont(ctx, 700, 11.5);
-    ctx.fillStyle = PNG_INK3;
+    pngFont(ctx, 800, 11.5);
+    ctx.fillStyle = PNG_INK2;
     ctx.fillText('초기투자금', PX, y);
     y += 15;
     pngFont(ctx, 800, 31);
@@ -2014,14 +2006,13 @@
     for (i = 0; i < lines.length; i++) { ctx.fillText(lines[i], PX, y); y += 16; }
     y += 4;
 
-    /* 추가분담금 · 총 매수원가 */
+    /* 프리미엄 · 총 매수원가 */
     y += 13;
     var gap = 9, tw = (iw - gap) / 2;
-    var refund = (c.extra !== null && c.extra < 0);
     var t1 = {
-      label: refund ? '예상 환급금' : '예상 추가분담금',
-      value: c.extra !== null ? fmtAmt(Math.abs(c.extra)) : '—',
-      note: refund ? '권리가액 − 조합원분양가' : '조합원분양가 − 권리가액'
+      label: '예상 프리미엄 (P)',
+      value: c.p !== null ? fmtAmt(c.p) : '—',
+      note: '매매가 − 감정평가액'
     };
     var t2 = {
       label: '준공까지 총 매수원가',
@@ -2075,14 +2066,15 @@
       y += 38;
     } else {
       for (var r = 0; r < rows.length; r++) {
-        pngFont(ctx, 500, 12.5);
+        var emph = !!rows[r][2];
+        pngFont(ctx, emph ? 800 : 500, 12.5);
         var kLines = pngWrap(ctx, rows[r][0], iw - 120);
         pngFont(ctx, 700, 12.5);
         var vLines = pngWrap(ctx, rows[r][1], iw - 40);
         var rowH = Math.max(kLines.length, vLines.length) * 18 + 13;
         var ty = y + 7;
-        pngFont(ctx, 500, 12.5);
-        ctx.fillStyle = PNG_INK2;
+        pngFont(ctx, emph ? 800 : 500, 12.5);
+        ctx.fillStyle = emph ? PNG_INK : PNG_INK2;
         for (i = 0; i < kLines.length; i++) { ctx.fillText(kLines[i], PX, ty); ty += 18; }
         var vy = y + 7;
         ctx.textAlign = 'right';

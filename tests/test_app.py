@@ -762,6 +762,23 @@ class RouteTest(unittest.TestCase):
         self.assertIn("약 ' + p + '평", html)
         self.assertIn("function initSubText", html)
 
+    def test_index_premium_tile_and_extra_row(self):
+        """카드·PNG 모두 프리미엄(P)은 상단 타일, 추가분담금(환급금)은 하단 세부내역에 둔다."""
+        html = self.client.get("/").get_data(as_text=True)
+        # 상단 타일: 프리미엄 (P) / 오른쪽 타일은 총 매수원가 그대로
+        self.assertIn('id="cPremiumLabel"', html)
+        self.assertIn('id="cPremium"', html)
+        self.assertIn("매매가 − 감정평가액", html)
+        self.assertNotIn('id="cExtraLabel"', html)
+        # 세부내역: 프리미엄 행 대신 추가분담금/환급금 행
+        self.assertNotIn("['프리미엄 (P)'", html)
+        self.assertIn("예상 환급금' : '예상 추가분담금'", html)
+        # 볼드 강조 — 화면 DOM과 Canvas PNG 공통
+        self.assertIn(".spec-k.emph", html)
+        self.assertIn("font-weight:800; color:var(--c-ink2)", html)
+        self.assertIn("pngFont(ctx, 800, 10.5)", html)
+        self.assertIn("emph ? 800 : 500", html)
+
     def test_parse_text_returns_loan(self):
         j = self.client.post(
             "/api/parse-text",
