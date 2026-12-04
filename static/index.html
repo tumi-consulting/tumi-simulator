@@ -349,9 +349,9 @@
 
   .duo{ display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:13px; }
   .tile{ background:var(--c-paper2); border:1px solid var(--c-line2); border-radius:13px; padding:12px 13px 11px; min-width:0; }
-  .tile-label{ font-size:12.5px; font-weight:800; color:var(--c-ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .tile-value{ margin-top:3px; font-size:20px; font-weight:800; letter-spacing:-.035em; line-height:1.2; color:var(--c-ink); }
-  .tile-note{ margin-top:3px; font-size:11.5px; color:var(--c-ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile-label{ font-size:15px; font-weight:800; color:var(--c-ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tile-value{ margin-top:2px; font-size:23px; font-weight:800; letter-spacing:-.035em; line-height:1.2; color:var(--c-ink); }
+  .tile-note{ margin-top:2px; font-size:13px; color:var(--c-ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
   .margin-band{
     display:flex; align-items:center; justify-content:space-between; gap:10px;
@@ -359,9 +359,9 @@
     background:linear-gradient(100deg,#FFF3E8 0%,#FFF9F3 100%); border:1px solid #FFDFC4;
   }
   .mb-left{ display:flex; flex-direction:column; gap:2px; min-width:0; }
-  .mb-label{ font-size:12.5px; font-weight:700; color:#C05A12; letter-spacing:.01em; }
-  .mb-value{ font-size:21px; font-weight:800; letter-spacing:-.035em; color:#D2560A; white-space:nowrap; }
-  .mb-note{ font-size:11.5px; font-weight:600; color:#C05A12; opacity:.72; white-space:nowrap; }
+  .mb-label{ font-size:15px; font-weight:700; color:#C05A12; letter-spacing:.01em; }
+  .mb-value{ font-size:24px; font-weight:800; letter-spacing:-.035em; color:#D2560A; white-space:nowrap; }
+  .mb-note{ font-size:13px; font-weight:600; color:#C05A12; opacity:.72; white-space:nowrap; }
   .margin-band.neg{ background:linear-gradient(100deg,#FDF1EF 0%,#FEFAFA 100%); border-color:#F3D6D2; }
   .margin-band.neg .mb-label{ color:#A63A31; }
   .margin-band.neg .mb-value{ color:#B42318; }
@@ -685,7 +685,7 @@
           <div class="tile-note" id="cPremiumNote">매매가 − 권리가액</div>
         </div>
         <div class="tile">
-          <div class="tile-label">준공까지 총 매수원가</div>
+          <div class="tile-label">총매매가</div>
           <div class="tile-value" id="cTotal">—</div>
           <div class="tile-note">매매가 + 추가분담금</div>
         </div>
@@ -696,7 +696,7 @@
           <span class="mb-label">예상 안전마진</span>
           <span class="mb-value" id="cMargin">—</span>
         </div>
-        <span class="mb-note">신축 시세 − 총 매수원가</span>
+        <span class="mb-note">신축 시세 − 총매매가</span>
       </div>
 
       <div class="spec" id="cSpec"></div>
@@ -1601,7 +1601,7 @@
     } else {
       if (c.rights !== null) rows.push(['권리가액', fmtAmt(c.rights)]);
     }
-    if (c.p !== null) rows.push(['예상 프리미엄', fmtAmt(c.p), true]);
+    if (c.p !== null) rows.push(['예상 프리미엄 (P)', fmtAmt(c.p), true]);
     if (c.extra !== null) rows.push([c.extra < 0 ? '예상 환급금' : '예상 추가분담금', fmtAmt(Math.abs(c.extra))]);
     if (c.newPrice !== null) rows.push(['예상 신축 시세', fmtAmt(c.newPrice)]);
     return rows;
@@ -1780,7 +1780,7 @@
     L.push('');
     if (c.init !== null) L.push('▪️ 초기투자금 ' + fmtAmt(c.init) + ' (' + initSubText(c) + ')');
     if (c.p !== null) L.push('▪️ 예상 프리미엄 (P) ' + fmtAmt(c.p));
-    if (c.total !== null) L.push('▪️ 준공까지 총 매수원가 ' + fmtAmt(c.total));
+    if (c.total !== null) L.push('▪️ 총매매가 ' + fmtAmt(c.total));
     if (c.margin !== null) {
       L.push('▪️ 예상 안전마진 ' + (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin));
     }
@@ -1796,7 +1796,7 @@
     if (c.appraisal !== null) L.push('▫️ 감정평가액 ' + fmtAmt(c.appraisal));
     if (c.ratio !== null) L.push('▫️ 추정 비례율 ' + fmtPct(c.ratio) + '%');
     if (c.rights !== null) L.push('▫️ 권리가액 ' + fmtAmt(c.rights));
-    if (c.p !== null) L.push('▫️ 예상 프리미엄 ' + fmtAmt(c.p));
+    if (c.p !== null) L.push('▫️ 예상 프리미엄 (P) ' + fmtAmt(c.p));
     if (c.union !== null) L.push('▫️ ' + unionLabel() + ' ' + fmtAmt(c.union));
     if (c.extra !== null) L.push('▫️ ' + (c.extra < 0 ? '예상 환급금 ' : '예상 추가분담금 ') + fmtAmt(Math.abs(c.extra)));
     if (c.newPrice !== null) L.push('▫️ 예상 신축 시세 ' + fmtAmt(c.newPrice));
@@ -1958,10 +1958,10 @@
   }
   function pngTileMetrics(ctx, t, w) {
     var inner = w - 26;
-    pngFont(ctx, 800, 12.5); var l = pngWrap(ctx, t.label, inner);
-    pngFont(ctx, 800, 20); var v = pngWrap(ctx, t.value, inner);
-    pngFont(ctx, 500, 11.5); var n = pngWrap(ctx, t.note, inner);
-    var h = 12 + l.length * 17 + 3 + v.length * 25 + 3 + n.length * 15 + 11;
+    pngFont(ctx, 800, 15); var l = pngWrap(ctx, t.label, inner);
+    pngFont(ctx, 800, 23); var v = pngWrap(ctx, t.value, inner);
+    pngFont(ctx, 500, 13); var n = pngWrap(ctx, t.note, inner);
+    var h = 12 + l.length * 20 + 2 + v.length * 28 + 2 + n.length * 17 + 11;
     return { l: l, v: v, n: n, h: h };
   }
   function pngTile(ctx, t, x, y, w, h) {
@@ -1973,17 +1973,17 @@
     ctx.lineWidth = 1;
     ctx.stroke();
     var tx = x + 13, ty = y + 12, i;
-    pngFont(ctx, 800, 12.5);
+    pngFont(ctx, 800, 15);
     ctx.fillStyle = PNG_INK2;
-    for (i = 0; i < m.l.length; i++) { ctx.fillText(m.l[i], tx, ty); ty += 17; }
-    ty += 3;
-    pngFont(ctx, 800, 20);
+    for (i = 0; i < m.l.length; i++) { ctx.fillText(m.l[i], tx, ty); ty += 20; }
+    ty += 2;
+    pngFont(ctx, 800, 23);
     ctx.fillStyle = PNG_INK;
-    for (i = 0; i < m.v.length; i++) { ctx.fillText(m.v[i], tx, ty); ty += 25; }
-    ty += 3;
-    pngFont(ctx, 500, 11.5);
+    for (i = 0; i < m.v.length; i++) { ctx.fillText(m.v[i], tx, ty); ty += 28; }
+    ty += 2;
+    pngFont(ctx, 500, 13);
     ctx.fillStyle = PNG_INK3;
-    for (i = 0; i < m.n.length; i++) { ctx.fillText(m.n[i], tx, ty); ty += 15; }
+    for (i = 0; i < m.n.length; i++) { ctx.fillText(m.n[i], tx, ty); ty += 17; }
   }
 
   function buildCardCanvas() {
@@ -2059,7 +2059,7 @@
       note: '매매가 − 권리가액'
     };
     var t2 = {
-      label: '준공까지 총 매수원가',
+      label: '총매매가',
       value: c.total !== null ? fmtAmt(c.total) : '—',
       note: '매매가 + 추가분담금'
     };
@@ -2071,7 +2071,7 @@
     /* 안전마진 */
     if (c.margin !== null) {
       var neg = c.margin < 0;
-      var bandH = 68;
+      var bandH = 76;
       pngRR(ctx, PX, y, iw, bandH, 13);
       var g = ctx.createLinearGradient(PX, y, PX + iw, y + bandH);
       g.addColorStop(0, neg ? '#FDF1EF' : '#FFF3E8');
@@ -2081,16 +2081,16 @@
       ctx.strokeStyle = neg ? '#F3D6D2' : '#FFDFC4';
       ctx.lineWidth = 1;
       ctx.stroke();
-      pngFont(ctx, 700, 12.5);
+      pngFont(ctx, 700, 15);
       ctx.fillStyle = neg ? '#A63A31' : '#C05A12';
-      ctx.fillText('예상 안전마진', PX + 14, y + 12);
-      pngFont(ctx, 800, 21);
+      ctx.fillText('예상 안전마진', PX + 14, y + 13);
+      pngFont(ctx, 800, 24);
       ctx.fillStyle = neg ? '#B42318' : '#D2560A';
-      ctx.fillText((c.margin >= 0 ? '+' : '') + fmtAmt(c.margin), PX + 14, y + 30);
+      ctx.fillText((c.margin >= 0 ? '+' : '') + fmtAmt(c.margin), PX + 14, y + 33);
       ctx.textAlign = 'right';
-      pngFont(ctx, 600, 11.5);
+      pngFont(ctx, 600, 13);
       ctx.globalAlpha = 0.75;
-      ctx.fillText('신축 시세 − 총 매수원가', W - PX - 14, y + 29);
+      ctx.fillText('신축 시세 − 총매매가', W - PX - 14, y + 32);
       ctx.globalAlpha = 1;
       ctx.textAlign = 'left';
       y += bandH + 11;

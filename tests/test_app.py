@@ -981,7 +981,7 @@ class RouteTest(unittest.TestCase):
         self.assertIn(".spec-k.emph", html)
         self.assertIn(".spec-v.emph", html)
         self.assertIn("font-weight:800; color:var(--c-ink2)", html)
-        self.assertIn("pngFont(ctx, 800, 12.5)", html)
+        self.assertIn("pngFont(ctx, 800, 15)", html)
         self.assertIn("var w = emph ? 800 : 500;", html)
 
     def test_index_ratio_modal_and_switches(self):
