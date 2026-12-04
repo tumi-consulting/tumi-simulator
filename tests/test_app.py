@@ -973,16 +973,16 @@ class RouteTest(unittest.TestCase):
         self.assertIn('id="cPremium"', html)
         self.assertIn("매매가 − 권리가액", html)
         self.assertNotIn('id="cExtraLabel"', html)
-        # 세부내역: 손님용 핵심 7항목(매매가·초기투자금·예상 프리미엄·예상 분담금·총매매가·예상 신축 시세·예상 안전마진)
+        # 세부내역: 프리미엄 행 대신 추가분담금/환급금 행, 비례율·조합원분양가 제외, 100%면 감정평가액·아니면 권리가액
         self.assertNotIn("['프리미엄 (P)'", html)
-        self.assertIn("예상 환급금' : '예상 분담금'", html)
-        self.assertIn("['총매매가'", html)
-        self.assertIn("['예상 안전마진'", html)
+        self.assertNotIn("['추정 비례율'", html)
+        self.assertIn("예상 환급금' : '예상 추가분담금'", html)
         # 볼드 강조 — 화면 DOM과 Canvas PNG 공통
         self.assertIn(".spec-k.emph", html)
+        self.assertIn(".spec-v.emph", html)
         self.assertIn("font-weight:800; color:var(--c-ink2)", html)
         self.assertIn("pngFont(ctx, 800, 10.5)", html)
-        self.assertIn("emph ? 800 : 500", html)
+        self.assertIn("var w = emph ? 800 : 500;", html)
 
     def test_index_ratio_modal_and_switches(self):
         """비례율이 100%가 아니면 100%/원본을 묻는 모달과 전환 칩이 있고, P는 매매가−권리가액이다."""
