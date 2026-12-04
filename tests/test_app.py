@@ -973,9 +973,11 @@ class RouteTest(unittest.TestCase):
         self.assertIn('id="cPremium"', html)
         self.assertIn("매매가 − 권리가액", html)
         self.assertNotIn('id="cExtraLabel"', html)
-        # 세부내역: 프리미엄 행 대신 추가분담금/환급금 행
+        # 세부내역: 손님용 핵심 7항목(매매가·초기투자금·예상 프리미엄·예상 분담금·총매매가·예상 신축 시세·예상 안전마진)
         self.assertNotIn("['프리미엄 (P)'", html)
-        self.assertIn("예상 환급금' : '예상 추가분담금'", html)
+        self.assertIn("예상 환급금' : '예상 분담금'", html)
+        self.assertIn("['총매매가'", html)
+        self.assertIn("['예상 안전마진'", html)
         # 볼드 강조 — 화면 DOM과 Canvas PNG 공통
         self.assertIn(".spec-k.emph", html)
         self.assertIn("font-weight:800; color:var(--c-ink2)", html)

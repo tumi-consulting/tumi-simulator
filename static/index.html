@@ -370,11 +370,11 @@
   .spec{ margin-top:14px; border-top:1px solid var(--c-line); }
   .spec-row{
     display:grid; grid-template-columns:1fr auto; gap:10px; align-items:baseline;
-    padding:6.5px 0; border-bottom:1px solid var(--c-line2); font-size:12.5px;
+    padding:9.5px 0; border-bottom:1px solid var(--c-line2); font-size:14.5px;
   }
   .spec-k{ color:var(--c-ink2); font-weight:500; }
   .spec-k.emph{ color:var(--c-ink); font-weight:800; }
-  .spec-v{ font-weight:700; color:var(--c-ink); letter-spacing:-.01em; white-space:nowrap; }
+  .spec-v{ font-size:15px; font-weight:800; color:var(--c-ink); letter-spacing:-.01em; white-space:nowrap; }
   .spec-v.mute{ color:var(--c-ink3); font-weight:600; }
   .spec-empty{ padding:14px 0 6px; font-size:12px; color:var(--c-ink3); text-align:center; }
 
@@ -1591,16 +1591,12 @@
   function specRows(c) {
     var rows = [];
     if (c.price !== null) rows.push(['매매가', fmtAmt(c.price), true]);
-    if ((state.deposit || '').trim() !== '') rows.push(['기보증금', fmtAmt(c.deposit)]);
-    if ((state.loan || '').trim() !== '') rows.push(['대출금', fmtAmt(c.loan)]);
     if (c.init !== null) rows.push(['초기투자금', fmtAmt(c.init), true]);
-    if (c.appraisal !== null) rows.push(['감정평가액', fmtAmt(c.appraisal)]);
-    if (c.ratio !== null && c.appraisal !== null) rows.push(['추정 비례율', fmtPct(c.ratio) + '%']);
-    if (c.rights !== null) rows.push(['권리가액', fmtAmt(c.rights)]);
     if (c.p !== null) rows.push(['예상 프리미엄', fmtAmt(c.p), true]);
-    if (c.union !== null) rows.push([unionLabel(), fmtAmt(c.union)]);
-    if (c.extra !== null) rows.push([c.extra < 0 ? '예상 환급금' : '예상 추가분담금', fmtAmt(Math.abs(c.extra))]);
+    if (c.extra !== null) rows.push([c.extra < 0 ? '예상 환급금' : '예상 분담금', fmtAmt(Math.abs(c.extra))]);
+    if (c.total !== null) rows.push(['총매매가', fmtAmt(c.total), true]);
     if (c.newPrice !== null) rows.push(['예상 신축 시세', fmtAmt(c.newPrice)]);
+    if (c.margin !== null) rows.push(['예상 안전마진', (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin), true]);
     return rows;
   }
 
@@ -2108,20 +2104,20 @@
     } else {
       for (var r = 0; r < rows.length; r++) {
         var emph = !!rows[r][2];
-        pngFont(ctx, emph ? 800 : 500, 12.5);
+        pngFont(ctx, emph ? 800 : 500, 14.5);
         var kLines = pngWrap(ctx, rows[r][0], iw - 120);
-        pngFont(ctx, 700, 12.5);
+        pngFont(ctx, 800, 15);
         var vLines = pngWrap(ctx, rows[r][1], iw - 40);
-        var rowH = Math.max(kLines.length, vLines.length) * 18 + 13;
-        var ty = y + 7;
-        pngFont(ctx, emph ? 800 : 500, 12.5);
+        var rowH = Math.max(kLines.length, vLines.length) * 21 + 17;
+        var ty = y + 9;
+        pngFont(ctx, emph ? 800 : 500, 14.5);
         ctx.fillStyle = emph ? PNG_INK : PNG_INK2;
-        for (i = 0; i < kLines.length; i++) { ctx.fillText(kLines[i], PX, ty); ty += 18; }
-        var vy = y + 7;
+        for (i = 0; i < kLines.length; i++) { ctx.fillText(kLines[i], PX, ty); ty += 21; }
+        var vy = y + 9;
         ctx.textAlign = 'right';
-        pngFont(ctx, 700, 12.5);
+        pngFont(ctx, 800, 15);
         ctx.fillStyle = PNG_INK;
-        for (i = 0; i < vLines.length; i++) { ctx.fillText(vLines[i], W - PX, vy); vy += 18; }
+        for (i = 0; i < vLines.length; i++) { ctx.fillText(vLines[i], W - PX, vy); vy += 21; }
         ctx.textAlign = 'left';
         y += rowH;
         pngHLine(ctx, PX, W - PX, y, scale, PNG_LINE2);
