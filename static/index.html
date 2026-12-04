@@ -370,7 +370,7 @@
   .spec{ margin-top:14px; border-top:1px solid var(--c-line); }
   .spec-row{
     display:grid; grid-template-columns:1fr auto; gap:10px; align-items:baseline;
-    padding:11px 0; border-bottom:1px solid var(--c-line2); font-size:18px;
+    padding:7.5px 0; border-bottom:1px solid var(--c-line2); font-size:18px; line-height:1.25;
   }
   .spec-k{ color:var(--c-ink2); font-weight:500; }
   .spec-k.emph{ color:var(--c-ink); font-weight:800; }
@@ -2116,16 +2116,16 @@
         var kLines = pngWrap(ctx, rows[r][0], iw - 120);
         pngFont(ctx, w, 18);
         var vLines = pngWrap(ctx, rows[r][1], iw - 40);
-        var rowH = Math.max(kLines.length, vLines.length) * 26 + 22;
-        var ty = y + 11;
+        var rowH = Math.max(kLines.length, vLines.length) * 21 + 14;
+        var ty = y + 8;
         pngFont(ctx, w, 18);
         ctx.fillStyle = emph ? PNG_INK : PNG_INK2;
-        for (i = 0; i < kLines.length; i++) { ctx.fillText(kLines[i], PX, ty); ty += 26; }
-        var vy = y + 11;
+        for (i = 0; i < kLines.length; i++) { ctx.fillText(kLines[i], PX, ty); ty += 21; }
+        var vy = y + 8;
         ctx.textAlign = 'right';
         pngFont(ctx, w, 18);
         ctx.fillStyle = PNG_INK;
-        for (i = 0; i < vLines.length; i++) { ctx.fillText(vLines[i], W - PX, vy); vy += 26; }
+        for (i = 0; i < vLines.length; i++) { ctx.fillText(vLines[i], W - PX, vy); vy += 21; }
         ctx.textAlign = 'left';
         y += rowH;
         pngHLine(ctx, PX, W - PX, y, scale, PNG_LINE2);
