@@ -1028,9 +1028,19 @@ class RouteTest(unittest.TestCase):
         self.assertNotIn("unionLabel()", build)
         self.assertNotIn("감정평가액 ' + fmtAmt(c.appraisal)", build)
         self.assertNotIn("권리가액 ' + fmtAmt(c.rights)", build)
-        # 상단 요약(▪️)·물건종류·평형 머리(▫️ specHead)·안내문은 그대로
-        self.assertIn("▪️ 초기투자금", build)
-        self.assertIn("▪️ 총매매가", build)
+        # 상단 요약(▪️) 4줄과 날짜 줄은 빠지고, 제목만 ▪️로 남는다.
+        self.assertNotIn("TUMI 재개발 매수 시뮬레이션", build)
+        self.assertNotIn("▪️ 초기투자금", build)
+        self.assertNotIn("▪️ 예상 프리미엄", build)
+        self.assertNotIn("▪️ 총매매가", build)
+        self.assertNotIn("▪️ 예상 안전마진", build)
+        # 총매매가·예상 안전마진은 세부내역 아래 ▫️로 통합
+        self.assertIn("if (c.total !== null) L.push('▫️ 총매매가 ' + fmtAmt(c.total));", build)
+        self.assertIn("if (c.margin !== null) L.push('▫️ 예상 안전마진 '", build)
+        self.assertLess(build.index("var rows = specRows(c);"), build.index("▫️ 총매매가"))
+        self.assertLess(build.index("▫️ 총매매가"), build.index("▫️ 예상 안전마진"))
+        # 물건종류·평형 머리(▫️ specHead)·안내문은 그대로
+        self.assertIn("L.push('▪️ ' + title);", build)
         self.assertIn("var specHead = [propTxt, areaTxt]", build)
         self.assertIn("※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며", build)
         self.assertIn("투미재개발부동산중개법인", build)

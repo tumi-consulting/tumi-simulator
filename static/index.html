@@ -1776,14 +1776,6 @@
     var L = [];
     var title = (state.name || '').trim() || '재개발 매수 조건';
     L.push('▪️ ' + title);
-    L.push('▪️ TUMI 재개발 매수 시뮬레이션 · ' + dateStr);
-    L.push('');
-    if (c.init !== null) L.push('▪️ 초기투자금 ' + fmtAmt(c.init) + ' (' + initSubText(c) + ')');
-    if (c.p !== null) L.push('▪️ 예상 프리미엄 (P) ' + fmtAmt(c.p));
-    if (c.total !== null) L.push('▪️ 총매매가 ' + fmtAmt(c.total));
-    if (c.margin !== null) {
-      L.push('▪️ 예상 안전마진 ' + (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin));
-    }
     L.push('');
     var areaTxt = areaPyeongText(state.area);
     var propTxt = (state.propertyType || '').trim();
@@ -1794,6 +1786,8 @@
     for (var i = 0; i < rows.length; i++) {
       L.push('▫️ ' + rows[i][0] + ' ' + rows[i][1]);
     }
+    if (c.total !== null) L.push('▫️ 총매매가 ' + fmtAmt(c.total));
+    if (c.margin !== null) L.push('▫️ 예상 안전마진 ' + (c.margin >= 0 ? '+' : '') + fmtAmt(c.margin));
     L.push('');
     L.push('※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며, 최종 분담금은 조합 총회 및 개인 보유 상황에 따라 달라질 수 있습니다.');
     L.push('투미재개발부동산중개법인');
