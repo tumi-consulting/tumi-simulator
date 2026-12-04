@@ -1014,6 +1014,27 @@ class RouteTest(unittest.TestCase):
         self.assertIn("var specHead = [propTxt, areaTxt]", html)
         self.assertIn("'propertyType'", html)  # localStorage(현재 조건)에 함께 남는다
 
+    def test_kakao_summary_uses_spec_rows(self):
+        """카톡 요약 복사의 하단 세부내역은 캡처용 카드와 같은 specRows(c)를 그대로 쓴다."""
+        html = self.client.get("/").get_data(as_text=True)
+        start = html.index("function buildText()")
+        end = html.index("function copyText(", start)
+        build = html[start:end]
+        # specRows 한 곳에서 항목·값·순서를 가져온다.
+        self.assertIn("var rows = specRows(c);", build)
+        self.assertIn("L.push('▫️ ' + rows[i][0] + ' ' + rows[i][1]);", build)
+        # 옛 개별 나열은 사라졌다 — 비례율·조합원분양가·감정평가액과 권리가액 동시 출력 없음
+        self.assertNotIn("추정 비례율", build)
+        self.assertNotIn("unionLabel()", build)
+        self.assertNotIn("감정평가액 ' + fmtAmt(c.appraisal)", build)
+        self.assertNotIn("권리가액 ' + fmtAmt(c.rights)", build)
+        # 상단 요약(▪️)·물건종류·평형 머리(▫️ specHead)·안내문은 그대로
+        self.assertIn("▪️ 초기투자금", build)
+        self.assertIn("▪️ 총매매가", build)
+        self.assertIn("var specHead = [propTxt, areaTxt]", build)
+        self.assertIn("※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며", build)
+        self.assertIn("투미재개발부동산중개법인", build)
+
     def test_index_manual_accordion_and_saved_removed(self):
         """입력 4블록은 '매물내역 직접입력' 아코디언에 기본 접힘으로 묶이고, 저장한 매물·💾는 완전히 뺐다."""
         html = self.client.get("/").get_data(as_text=True)

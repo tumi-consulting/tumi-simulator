@@ -1789,17 +1789,11 @@
     var propTxt = (state.propertyType || '').trim();
     var specHead = [propTxt, areaTxt].filter(function (x) { return !!x; }).join(' · ');
     if (specHead) L.push('▫️ ' + specHead);
-    if (c.price !== null) L.push('▫️ 매매가 ' + fmtAmt(c.price));
-    if ((state.deposit || '').trim() !== '') L.push('▫️ 기보증금 ' + fmtAmt(c.deposit));
-    if ((state.loan || '').trim() !== '') L.push('▫️ 대출금 ' + fmtAmt(c.loan));
-    if (c.init !== null) L.push('▫️ 초기투자금 ' + fmtAmt(c.init));
-    if (c.appraisal !== null) L.push('▫️ 감정평가액 ' + fmtAmt(c.appraisal));
-    if (c.ratio !== null) L.push('▫️ 추정 비례율 ' + fmtPct(c.ratio) + '%');
-    if (c.rights !== null) L.push('▫️ 권리가액 ' + fmtAmt(c.rights));
-    if (c.p !== null) L.push('▫️ 예상 프리미엄 (P) ' + fmtAmt(c.p));
-    if (c.union !== null) L.push('▫️ ' + unionLabel() + ' ' + fmtAmt(c.union));
-    if (c.extra !== null) L.push('▫️ ' + (c.extra < 0 ? '예상 환급금 ' : '예상 추가분담금 ') + fmtAmt(Math.abs(c.extra)));
-    if (c.newPrice !== null) L.push('▫️ 예상 신축 시세 ' + fmtAmt(c.newPrice));
+    /* 세부내역은 캡처용 카드와 100% 같은 specRows(c)를 그대로 쓴다. */
+    var rows = specRows(c);
+    for (var i = 0; i < rows.length; i++) {
+      L.push('▫️ ' + rows[i][0] + ' ' + rows[i][1]);
+    }
     L.push('');
     L.push('※ 본 시뮬레이션은 현재 고시·추정치 기준 참고용이며, 최종 분담금은 조합 총회 및 개인 보유 상황에 따라 달라질 수 있습니다.');
     L.push('투미재개발부동산중개법인');
